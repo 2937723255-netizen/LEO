@@ -23,3 +23,7 @@ class OutputPathError(DocumentFormatterError):
 
 class DocumentScanError(DocumentFormatterError):
     """Raised when a Word document cannot be scanned."""
+
+
+class FormattingSafetyError(DocumentFormatterError):
+    """Raised when formatting unexpectedly changes protected document structure."""
