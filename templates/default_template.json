@@ -1,0 +1,36 @@
+{
+  "name": "默认模板",
+  "body_font": "宋体",
+  "body_font_size_pt": 12.0,
+  "table_font": "宋体",
+  "table_font_size_pt": 10.5,
+  "heading_levels": {
+    "1": {
+      "font": "黑体",
+      "font_size_pt": 16.0,
+      "bold": true
+    },
+    "2": {
+      "font": "黑体",
+      "font_size_pt": 14.0,
+      "bold": true
+    },
+    "3": {
+      "font": "黑体",
+      "font_size_pt": 12.0,
+      "bold": true
+    }
+  },
+  "table": {
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+    "clean_extra_blank_lines": true
+  },
+  "signature_keywords": [
+    "签字",
+    "签名",
+    "盖章",
+    "日期",
+    "负责人"
+  ]
+}
