@@ -44,6 +44,7 @@ class DocumentScanResult(BaseModel):
     table_row_count: int = 0
     table_cell_count: int = 0
     merged_cell_count: int = 0
+    merged_cell_details: list[str] = Field(default_factory=list)
     nested_table_count: int = 0
     image_count: int = 0
     header_count: int = 0
@@ -115,6 +116,7 @@ def _scan_document_or_raise(path: Path) -> DocumentScanResult:
         table_row_count=sum(len(table.rows) for table in all_tables),
         table_cell_count=sum(len(row.cells) for table in all_tables for row in table.rows),
         merged_cell_count=ooxml.merged_cell_count,
+        merged_cell_details=ooxml.merged_cell_details,
         nested_table_count=ooxml.nested_table_count,
         image_count=ooxml.image_count,
         header_count=ooxml.header_count,
@@ -150,6 +152,7 @@ class _OoxmlInspection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     merged_cell_count: int = 0
+    merged_cell_details: list[str] = Field(default_factory=list)
     nested_table_count: int = 0
     image_count: int = 0
     header_count: int = 0
@@ -180,9 +183,11 @@ def _inspect_ooxml(path: Path) -> _OoxmlInspection:
         ]
         xml_roots = [_read_xml_member(archive, name) for name in xml_members]
         media_count = len([name for name in names if name.startswith("word/media/")])
+    merged_cell_details = _describe_merged_cells(document_xml)
 
     return _OoxmlInspection(
-        merged_cell_count=_count_merged_cells(document_xml),
+        merged_cell_count=len(merged_cell_details),
+        merged_cell_details=merged_cell_details,
         nested_table_count=_count_nested_tables(document_xml),
         image_count=max(media_count, _count_image_references(xml_roots)),
         header_count=header_count,
@@ -214,10 +219,17 @@ def _collect_tables(tables: list[Table]) -> list[Table]:
     return collected
 
 
-def _count_merged_cells(root: etree._Element) -> int:
+def _describe_merged_cells(root: etree._Element) -> list[str]:
+    details: list[str] = []
     grid_spans = root.xpath(".//w:gridSpan", namespaces=_NS)
     vertical_merges = root.xpath(".//w:vMerge", namespaces=_NS)
-    return len(grid_spans) + len(vertical_merges)
+    for grid_span in grid_spans:
+        span_value = grid_span.get(f"{{{_W_NS}}}val", "unknown")
+        details.append(f"horizontal merge span={span_value}")
+    for vertical_merge in vertical_merges:
+        merge_value = vertical_merge.get(f"{{{_W_NS}}}val", "continue")
+        details.append(f"vertical merge {merge_value}")
+    return details
 
 
 def _count_nested_tables(root: etree._Element) -> int:

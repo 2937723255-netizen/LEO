@@ -62,6 +62,7 @@ def test_scan_document_counts_structure_without_modifying_source(tmp_path: Path)
     assert result.table_row_count >= 4
     assert result.table_cell_count >= 5
     assert result.merged_cell_count >= 1
+    assert result.merged_cell_details
     assert result.nested_table_count == 1
     assert result.header_count == 1
     assert result.footer_count == 1
@@ -69,7 +70,9 @@ def test_scan_document_counts_structure_without_modifying_source(tmp_path: Path)
     assert result.special_area_skip_estimate >= 1
     assert result.modifiable_text_count_estimate > 0
     assert result.modifiable_table_cell_count_estimate > 0
-    assert result.model_dump(mode="json")["file_name"] == "scan.docx"
+    json_result = result.model_dump(mode="json")
+    assert json_result["file_name"] == "scan.docx"
+    assert json_result["merged_cell_details"]
 
 
 def test_scan_document_detects_ooxml_risks(tmp_path: Path) -> None:
