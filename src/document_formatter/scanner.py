@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from document_formatter.exceptions import DocumentScanError, FileValidationError
 from document_formatter.file_manager import validate_docx_file
+from document_formatter.heading import HeadingRecognitionResult, identify_headings
+from document_formatter.models import FormatTemplate
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -40,6 +42,7 @@ class DocumentScanResult(BaseModel):
     paragraph_count: int = 0
     non_empty_paragraph_count: int = 0
     heading_style_paragraph_count: int = 0
+    heading_recognition_results: list[HeadingRecognitionResult] = Field(default_factory=list)
     table_count: int = 0
     table_row_count: int = 0
     table_cell_count: int = 0
@@ -112,6 +115,7 @@ def _scan_document_or_raise(path: Path) -> DocumentScanResult:
         paragraph_count=len(paragraphs),
         non_empty_paragraph_count=len(non_empty_paragraphs),
         heading_style_paragraph_count=len(heading_paragraphs),
+        heading_recognition_results=identify_headings(paragraphs, FormatTemplate().heading),
         table_count=len(document.tables),
         table_row_count=sum(len(table.rows) for table in all_tables),
         table_cell_count=sum(len(row.cells) for table in all_tables for row in table.rows),

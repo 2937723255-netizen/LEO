@@ -115,6 +115,9 @@ class HeadingRule(StrictModel):
     detect_by_word_style: RuleValue[StrictBool] = Field(
         default_factory=lambda: RuleValue(value=True)
     )
+    custom_style_names: RuleValue[list[StrictStr]] = Field(
+        default_factory=lambda: RuleValue[list[StrictStr]](value=[])
+    )
     detect_by_numbering: RuleValue[StrictBool] = Field(
         default_factory=lambda: RuleValue(value=True)
     )
@@ -130,6 +133,13 @@ class HeadingRule(StrictModel):
     )
     font: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="黑体"))
     font_size_pt: RuleValue[StrictFloat] = Field(default_factory=lambda: RuleValue(value=14.0))
+    custom_regex_patterns: RuleValue[list[StrictStr]] = Field(
+        default_factory=lambda: RuleValue[list[StrictStr]](value=[])
+    )
+    keywords: RuleValue[list[StrictStr]] = Field(
+        default_factory=lambda: RuleValue[list[StrictStr]](value=[])
+    )
+    max_heading_length: RuleValue[StrictInt] = Field(default_factory=lambda: RuleValue(value=120))
     bold: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=True))
     alignment: RuleValue[Alignment] = Field(
         default_factory=lambda: RuleValue(value=Alignment.CENTER)
