@@ -1,15 +1,547 @@
-"""Streamlit entry point for the local Word format batch tool."""
+"""Streamlit UI for the local Word batch formatting tool."""
 
 from __future__ import annotations
 
+import json
+import logging
+import shutil
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
 import streamlit as st
+from pydantic import ValidationError
+
+from document_formatter.batch_processor import process_batch
+from document_formatter.models import FormatTemplate
+from document_formatter.report_generator import BatchSummaryReport
+from document_formatter.scanner import DocumentScanFailure, scan_document
+from document_formatter.template_manager import TemplateManager
+
+APP_VERSION = "0.1.0"
+PROJECT_ROOT = Path(__file__).resolve().parent
+TEMPLATE_DIR = PROJECT_ROOT / "templates"
+RUNTIME_DIR = PROJECT_ROOT / ".runtime"
+UPLOAD_DIR = RUNTIME_DIR / "uploads"
+LOG_DIR = RUNTIME_DIR / "logs"
+DEFAULT_BACKUP_DIR = PROJECT_ROOT / "backup"
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "output"
+DEFAULT_REPORTS_DIR = PROJECT_ROOT / "reports"
+
+
+@dataclass(frozen=True)
+class UiFile:
+    """Safe display model for a selected local file."""
+
+    path: Path
+    name: str
+    size: int
+    status: str
 
 
 def main() -> None:
-    """Render the placeholder application shell."""
+    """Render the Streamlit application."""
+    _configure_logging()
+    _init_state()
     st.set_page_config(page_title="本地文档格式工具", layout="wide")
-    st.title("本地文档格式工具")
-    st.info("项目已初始化。后续版本将在这里提供批量 Word 格式统一功能。")
+    _render_header()
+
+    left, middle, right = st.columns([1.15, 1.45, 1.25], gap="large")
+    with left:
+        _render_file_panel()
+    with middle:
+        _render_template_panel()
+    with right:
+        _render_result_panel()
+
+
+def _configure_logging() -> None:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        filename=LOG_DIR / "app.log",
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        force=True,
+    )
+
+
+def _init_state() -> None:
+    defaults: dict[str, Any] = {
+        "selected_files": [],
+        "scan_results": {},
+        "batch_report": None,
+        "confirm_processing": False,
+        "current_file": "",
+        "template_json": "",
+        "selected_template_file": "",
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+def _render_header() -> None:
+    st.title("本地 Word 批量格式统一工具")
+    st.caption(f"当前版本：{APP_VERSION}")
+    st.info("所有文件仅在本地处理；原文件不会被覆盖。开始处理前会要求二次确认。")
+
+
+def _render_file_panel() -> None:
+    st.subheader("文档")
+    uploaded_files = st.file_uploader(
+        "上传多个 DOCX",
+        type=["docx"],
+        accept_multiple_files=True,
+        help="上传文件会先保存到项目内临时目录，处理结束后清理。",
+    )
+    if uploaded_files:
+        saved = _save_uploaded_files(uploaded_files)
+        _merge_selected_files(saved)
+        st.success(f"已添加 {len(saved)} 个上传文件")
+
+    input_folder = st.text_input(
+        "选择输入文件夹",
+        value="",
+        placeholder="输入包含 DOCX 的本地文件夹",
+    )
+    if st.button("从输入文件夹添加 DOCX", use_container_width=True):
+        _add_files_from_folder(input_folder)
+
+    output_folder = st.text_input(
+        "选择输出文件夹",
+        value="output",
+        help="界面不会执行打开目录等系统命令。",
+    )
+    reports_folder = st.text_input("报告文件夹", value="reports")
+
+    st.session_state["output_folder"] = output_folder
+    st.session_state["reports_folder"] = reports_folder
+
+    _render_selected_files()
+    col_a, col_b = st.columns(2)
+    with col_a:
+        if st.button("清空文件", use_container_width=True):
+            st.session_state["selected_files"] = []
+            st.session_state["scan_results"] = {}
+    with col_b:
+        if st.button("清理临时文件", use_container_width=True):
+            _cleanup_uploads()
+            st.success("临时上传文件已清理")
+
+
+def _render_selected_files() -> None:
+    files = _selected_ui_files()
+    if not files:
+        st.warning("尚未选择文档。")
+        return
+    st.write("已选择文件")
+    for index, item in enumerate(files):
+        row = st.columns([0.52, 0.22, 0.16, 0.1])
+        row[0].write(item.name)
+        row[1].write(_human_file_size(item.size))
+        row[2].write(item.status)
+        if row[3].button("删除", key=f"delete_file_{index}"):
+            paths = list(st.session_state["selected_files"])
+            paths.pop(index)
+            st.session_state["selected_files"] = paths
+            st.rerun()
+
+
+def _render_template_panel() -> None:
+    st.subheader("格式模板")
+    manager = TemplateManager(TEMPLATE_DIR)
+    template_files = _list_template_files()
+    selected = st.selectbox("选择已有模板", template_files, index=0 if template_files else None)
+    if selected and selected != st.session_state.get("selected_template_file"):
+        template = manager.load(selected)
+        st.session_state["template_json"] = json.dumps(
+            template.model_dump(mode="json"),
+            ensure_ascii=False,
+            indent=2,
+        )
+        st.session_state["selected_template_file"] = selected
+
+    col_a, col_b, col_c, col_d = st.columns(4)
+    with col_a:
+        if st.button("新建模板", use_container_width=True):
+            template = FormatTemplate(name="新模板")
+            st.session_state["template_json"] = json.dumps(
+                template.model_dump(mode="json"),
+                ensure_ascii=False,
+                indent=2,
+            )
+    with col_b:
+        if st.button("复制模板", use_container_width=True):
+            _copy_current_template()
+    with col_c:
+        if st.button("保存模板", use_container_width=True):
+            _save_current_template()
+    with col_d:
+        if st.button("删除模板", use_container_width=True):
+            _delete_selected_template(selected)
+
+    tabs = st.tabs(
+        ["全文格式", "段落格式", "标题格式", "表格格式", "表尾特殊区域", "页面保护选项", "JSON"]
+    )
+    template = _template_from_state()
+    _render_text_rule_editor(tabs[0], template)
+    _render_paragraph_rule_editor(tabs[1], template)
+    _render_heading_rule_editor(tabs[2], template)
+    _render_table_rule_editor(tabs[3], template)
+    _render_table_tail_editor(tabs[4], template)
+    _render_protection_editor(tabs[5], template)
+    with tabs[6]:
+        st.session_state["template_json"] = st.text_area(
+            "模板 JSON",
+            value=st.session_state.get("template_json", ""),
+            height=360,
+            help="高级编辑入口；保存前会校验模板结构。",
+        )
+
+
+def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
+    with tab:
+        st.text_input("中文字体", value=template.text.chinese_font.value, disabled=True)
+        st.text_input("英文字体", value=template.text.english_font.value, disabled=True)
+        st.number_input("字号", value=float(template.text.font_size_pt.value), disabled=True)
+        st.caption("当前阶段建议通过 JSON 编辑模板，默认规则保持保守。")
+
+
+def _render_paragraph_rule_editor(tab: Any, template: FormatTemplate) -> None:
+    with tab:
+        st.write(f"对齐方式：{template.paragraph.alignment.value}")
+        st.write(f"首行缩进：{template.paragraph.first_line_indent_chars.value} 字符")
+        st.write(f"行距：{template.paragraph.line_spacing.value}")
+
+
+def _render_heading_rule_editor(tab: Any, template: FormatTemplate) -> None:
+    with tab:
+        st.write(f"启用标题处理：{template.heading.enabled.value}")
+        st.write(f"根据 Word 样式识别：{template.heading.detect_by_word_style.value}")
+        st.write(f"根据编号识别：{template.heading.detect_by_numbering.value}")
+
+
+def _render_table_rule_editor(tab: Any, template: FormatTemplate) -> None:
+    with tab:
+        st.write(f"表格字体：{template.table.font.value}")
+        st.write(f"表格字号：{template.table.font_size_pt.value}")
+        st.write(f"水平对齐：{template.table.horizontal_alignment.value}")
+        st.write(f"垂直对齐：{template.table.vertical_alignment.value}")
+
+
+def _render_table_tail_editor(tab: Any, template: FormatTemplate) -> None:
+    with tab:
+        st.write(f"启用特殊表尾保护：{template.table_tail.enabled.value}")
+        st.write(f"检查最后行数：{template.table_tail.rows_to_check.value}")
+        st.write("跳过关键词：" + "、".join(template.table_tail.skip_keywords.value))
+
+
+def _render_protection_editor(tab: Any, template: FormatTemplate) -> None:
+    with tab:
+        protection = template.protection
+        st.write(f"保护页面方向：{protection.protect_page_orientation.value}")
+        st.write(f"保护页边距：{protection.protect_margins.value}")
+        st.write(f"保护页眉：{protection.protect_header.value}")
+        st.write(f"保护页脚：{protection.protect_footer.value}")
+        st.write(f"保护图片：{protection.protect_images.value}")
+
+
+def _render_result_panel() -> None:
+    st.subheader("扫描与处理")
+    selected_paths = [Path(value) for value in st.session_state["selected_files"]]
+    template = _template_from_state()
+
+    if st.button("扫描文档", type="primary", use_container_width=True):
+        _scan_selected_files(selected_paths)
+
+    _render_scan_results()
+    st.divider()
+    st.warning("开始处理前请确认：原文件不会被覆盖，输出将写入你选择的输出文件夹。")
+    st.session_state["confirm_processing"] = st.checkbox(
+        "我已确认开始处理",
+        value=st.session_state["confirm_processing"],
+    )
+    if st.button("开始处理", type="primary", use_container_width=True):
+        if not st.session_state["confirm_processing"]:
+            st.error("请先勾选二次确认。")
+        else:
+            _run_batch(selected_paths, template)
+
+    _render_batch_result()
+
+
+def _render_scan_results() -> None:
+    scan_results: dict[str, Any] = st.session_state["scan_results"]
+    if not scan_results:
+        st.info("扫描后将在这里显示风险提示和预计修改内容。")
+        return
+    for name, result in scan_results.items():
+        with st.expander(name, expanded=False):
+            if result["status"] == "failed":
+                st.error(result["message"])
+                continue
+            st.write(f"段落：{result['paragraph_count']}，表格：{result['table_count']}")
+            st.write(f"图片：{result['image_count']}，分节：{result['section_count']}")
+            st.write(f"预计可修改文字数：{result['modifiable_text_count_estimate']}")
+            st.write(f"预计可修改表格单元格：{result['modifiable_table_cell_count_estimate']}")
+            warnings = result.get("risk_warnings", [])
+            if warnings:
+                st.warning("风险提示：" + "；".join(warnings))
+            else:
+                st.success("未发现明显风险。")
+
+
+def _render_batch_result() -> None:
+    report: BatchSummaryReport | None = st.session_state.get("batch_report")
+    if report is None:
+        return
+    st.metric("成功", report.success_count)
+    st.metric("失败", report.failure_count)
+    st.metric("跳过", report.skipped_count)
+    if st.session_state.get("current_file"):
+        st.write("当前处理文件：" + str(st.session_state["current_file"]))
+
+    st.write("处理结果")
+    for item in report.files:
+        with st.expander(f"{item.original_file_name} - {item.status}"):
+            st.write(f"输出文件：{item.output_file_name or '无'}")
+            st.write(f"完整性检查：{'通过' if item.integrity_passed else '未通过或未执行'}")
+            if item.failure_reason:
+                st.error("失败原因：" + _friendly_error(item.failure_reason))
+            if item.output_path and Path(item.output_path).exists():
+                with Path(item.output_path).open("rb") as file:
+                    st.download_button(
+                        "下载处理结果",
+                        data=file,
+                        file_name=Path(item.output_path).name,
+                        key=f"download_{item.output_file_name}",
+                    )
+
+    zip_path = _zip_outputs(report)
+    if zip_path is not None:
+        with zip_path.open("rb") as file:
+            st.download_button("下载全部输出 ZIP", data=file, file_name=zip_path.name)
+    _render_report_downloads(report)
+    if st.button("查看处理报告", use_container_width=True):
+        st.info("报告已生成，可在下方下载。")
+    if st.button("打开输出目录", use_container_width=True):
+        st.info("为避免页面执行系统命令，请在资源管理器中打开你选择的输出文件夹。")
+
+
+def _render_report_downloads(report: BatchSummaryReport) -> None:
+    for label, path_text in [
+        ("下载 JSON 报告", report.json_report_path),
+        ("下载 CSV 汇总", report.csv_report_path),
+        ("下载 Markdown 报告", report.markdown_report_path),
+    ]:
+        path = Path(path_text)
+        if path.exists():
+            with path.open("rb") as file:
+                st.download_button(label, data=file, file_name=path.name)
+
+
+def _save_uploaded_files(uploaded_files: list[Any]) -> list[Path]:
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for uploaded in uploaded_files:
+        target = UPLOAD_DIR / Path(uploaded.name).name
+        target.write_bytes(uploaded.getbuffer())
+        saved.append(target)
+    return saved
+
+
+def _merge_selected_files(paths: list[Path]) -> None:
+    existing = {str(Path(value)) for value in st.session_state["selected_files"]}
+    for path in paths:
+        if str(path) not in existing:
+            st.session_state["selected_files"].append(str(path))
+
+
+def _add_files_from_folder(folder_text: str) -> None:
+    try:
+        folder = Path(folder_text)
+        if not folder.exists() or not folder.is_dir():
+            st.error("输入文件夹不存在或不可读取。")
+            return
+        paths = sorted(path for path in folder.glob("*.docx") if not path.name.startswith("~$"))
+        _merge_selected_files(paths)
+        st.success(f"已添加 {len(paths)} 个 DOCX 文件")
+    except Exception as exc:
+        logging.exception("failed to add files from folder")
+        st.error(_friendly_error(str(exc)))
+
+
+def _scan_selected_files(paths: list[Path]) -> None:
+    if not paths:
+        st.error("请先选择文档。")
+        return
+    results: dict[str, Any] = {}
+    for path in paths:
+        try:
+            scan_result = scan_document(path)
+            if isinstance(scan_result, DocumentScanFailure):
+                results[path.name] = {"status": "failed", "message": scan_result.error.message}
+            else:
+                results[path.name] = {"status": "success", **scan_result.model_dump(mode="json")}
+        except Exception as exc:
+            logging.exception("scan failed")
+            results[path.name] = {"status": "failed", "message": _friendly_error(str(exc))}
+    st.session_state["scan_results"] = results
+
+
+def _run_batch(paths: list[Path], template: FormatTemplate) -> None:
+    if not paths:
+        st.error("请先选择文档。")
+        return
+    output_dir = _resolve_user_folder(st.session_state.get("output_folder"), DEFAULT_OUTPUT_DIR)
+    reports_dir = _resolve_user_folder(st.session_state.get("reports_folder"), DEFAULT_REPORTS_DIR)
+    progress = st.progress(0)
+    total = len(paths)
+    completed = 0
+
+    def on_progress(item: Any) -> None:
+        nonlocal completed
+        completed += 1
+        st.session_state["current_file"] = item.original_file_name
+        progress.progress(min(completed / total, 1.0))
+
+    try:
+        report = process_batch(
+            paths,
+            template,
+            DEFAULT_BACKUP_DIR,
+            output_dir,
+            reports_dir,
+            progress_callback=on_progress,
+        )
+        st.session_state["batch_report"] = report
+        _cleanup_uploads()
+        st.success("批量处理完成。")
+    except Exception as exc:
+        logging.exception("batch processing failed")
+        st.error(_friendly_error(str(exc)))
+
+
+def _selected_ui_files() -> list[UiFile]:
+    files: list[UiFile] = []
+    for value in st.session_state["selected_files"]:
+        path = Path(value)
+        status = "待处理" if path.exists() else "不存在"
+        size = path.stat().st_size if path.exists() else 0
+        files.append(UiFile(path=path, name=path.name, size=size, status=status))
+    return files
+
+
+def _list_template_files() -> list[str]:
+    TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
+    return sorted(path.name for path in TEMPLATE_DIR.glob("*.json"))
+
+
+def _template_from_state() -> FormatTemplate:
+    text = st.session_state.get("template_json") or ""
+    if not text:
+        files = _list_template_files()
+        if files:
+            template = TemplateManager(TEMPLATE_DIR).load(files[0])
+            st.session_state["template_json"] = json.dumps(
+                template.model_dump(mode="json"),
+                ensure_ascii=False,
+                indent=2,
+            )
+            return template
+        return FormatTemplate()
+    try:
+        return FormatTemplate.model_validate(json.loads(text))
+    except (json.JSONDecodeError, ValidationError) as exc:
+        st.error("模板内容无效，请检查 JSON。")
+        logging.exception("invalid template json")
+        raise exc
+
+
+def _save_current_template() -> None:
+    try:
+        template = _template_from_state()
+        TemplateManager(TEMPLATE_DIR).save(template)
+        st.success("模板已保存")
+    except Exception as exc:
+        logging.exception("template save failed")
+        st.error(_friendly_error(str(exc)))
+
+
+def _copy_current_template() -> None:
+    try:
+        template = _template_from_state()
+        template.name = f"{template.name}_副本"
+        st.session_state["template_json"] = json.dumps(
+            template.model_dump(mode="json"),
+            ensure_ascii=False,
+            indent=2,
+        )
+        st.success("已复制为新模板，请保存。")
+    except Exception as exc:
+        logging.exception("template copy failed")
+        st.error(_friendly_error(str(exc)))
+
+
+def _delete_selected_template(selected: str | None) -> None:
+    if not selected:
+        st.error("没有可删除的模板。")
+        return
+    try:
+        path = TEMPLATE_DIR / selected
+        if path.exists():
+            path.unlink()
+        st.success("模板已删除")
+    except Exception as exc:
+        logging.exception("template delete failed")
+        st.error(_friendly_error(str(exc)))
+
+
+def _zip_outputs(report: BatchSummaryReport) -> Path | None:
+    output_paths = [Path(item.output_path) for item in report.files if item.output_path]
+    output_paths = [path for path in output_paths if path.exists()]
+    if not output_paths:
+        return None
+    zip_path = RUNTIME_DIR / f"outputs_{report.batch_id}.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in output_paths:
+            archive.write(path, arcname=path.name)
+    return zip_path
+
+
+def _cleanup_uploads() -> None:
+    if UPLOAD_DIR.exists():
+        shutil.rmtree(UPLOAD_DIR, ignore_errors=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _human_file_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / 1024 / 1024:.1f} MB"
+
+
+def _resolve_user_folder(value: object, default: Path) -> Path:
+    text = str(value or "").strip()
+    if not text:
+        return default
+    path = Path(text)
+    if path.is_absolute():
+        return path
+    return PROJECT_ROOT / path
+
+
+def _friendly_error(message: str) -> str:
+    if "PermissionError" in message or "denied" in message:
+        return "文件可能正在被占用，或输出目录不可写。请关闭 Word 后重试。"
+    if "zip" in message.lower():
+        return "文件不是有效的 DOCX，或文档结构已损坏。"
+    if "does not exist" in message:
+        return "文件不存在，请重新选择。"
+    return message or "处理失败，请查看日志。"
 
 
 if __name__ == "__main__":
