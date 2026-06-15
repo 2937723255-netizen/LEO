@@ -27,3 +27,7 @@ class DocumentScanError(DocumentFormatterError):
 
 class FormattingSafetyError(DocumentFormatterError):
     """Raised when formatting unexpectedly changes protected document structure."""
+
+
+class IntegrityCheckError(DocumentFormatterError):
+    """Raised when output integrity verification detects dangerous differences."""
