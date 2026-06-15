@@ -1,0 +1,186 @@
+"""End-to-end batch processing orchestration."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from collections.abc import Callable, Iterable
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+
+from docx import Document
+
+from document_formatter.exceptions import DocumentFormatterError
+from document_formatter.file_manager import (
+    create_backup,
+    generate_output_path,
+    validate_docx_file,
+)
+from document_formatter.models import FormatTemplate
+from document_formatter.processor import (
+    DocumentFormatReport,
+    format_body_headings,
+    format_body_text_and_paragraphs,
+)
+from document_formatter.protection import compare_fingerprints, create_document_fingerprint
+from document_formatter.report_generator import (
+    BatchSummaryReport,
+    SingleFileReport,
+    write_batch_reports,
+)
+from document_formatter.scanner import DocumentScanFailure, scan_document
+from document_formatter.table_formatter import TableFormatReport, format_document_tables
+
+ProgressCallback = Callable[[SingleFileReport], None]
+
+
+def process_batch(
+    source_paths: Iterable[Path],
+    template: FormatTemplate,
+    backup_dir: Path,
+    output_dir: Path,
+    reports_dir: Path,
+    progress_callback: ProgressCallback | None = None,
+    batch_id: str | None = None,
+) -> BatchSummaryReport:
+    """Process a list of files and continue after individual failures."""
+    started = datetime.now()
+    paths = list(source_paths)
+    batch = BatchSummaryReport(
+        batch_id=batch_id or datetime.now().strftime("%Y%m%d%H%M%S") + "_" + uuid4().hex[:8],
+        template_name=template.name,
+        start_time=started,
+        total_count=len(paths),
+    )
+    temp_dir = output_dir / f".tmp_{batch.batch_id}"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
+    for source_path in paths:
+        report = _process_one_file(source_path, template, backup_dir, output_dir, temp_dir)
+        batch.files.append(report)
+        if report.status == "success":
+            batch.success_count += 1
+        elif report.status == "skipped":
+            batch.skipped_count += 1
+        else:
+            batch.failure_count += 1
+        if progress_callback is not None:
+            progress_callback(report)
+
+    batch.finish_time = datetime.now()
+    shutil.rmtree(temp_dir, ignore_errors=True)
+    return write_batch_reports(batch, reports_dir)
+
+
+def retry_failed_files(
+    previous_report: BatchSummaryReport,
+    template: FormatTemplate,
+    backup_dir: Path,
+    output_dir: Path,
+    reports_dir: Path,
+    progress_callback: ProgressCallback | None = None,
+) -> BatchSummaryReport:
+    """Retry files that failed in a previous batch report."""
+    failed_paths = [
+        Path(item.source_path)
+        for item in previous_report.files
+        if item.status == "failed" and item.source_path
+    ]
+    return process_batch(
+        failed_paths,
+        template,
+        backup_dir,
+        output_dir,
+        reports_dir,
+        progress_callback=progress_callback,
+    )
+
+
+def _process_one_file(
+    source_path: Path,
+    template: FormatTemplate,
+    backup_dir: Path,
+    output_dir: Path,
+    temp_dir: Path,
+) -> SingleFileReport:
+    report = SingleFileReport(
+        original_file_name=source_path.name,
+        start_time=datetime.now(),
+        template_name=template.name,
+        source_path=str(source_path),
+    )
+    temp_path: Path | None = None
+    try:
+        source = validate_docx_file(source_path)
+        if source.name.startswith("~$"):
+            report.status = "skipped"
+            report.failure_reason = "Word temporary file skipped"
+            return _finish(report)
+
+        scan_result = scan_document(source)
+        if isinstance(scan_result, DocumentScanFailure):
+            raise DocumentFormatterError(scan_result.error.message)
+        report.risk_warnings = scan_result.risk_warnings
+        report.scan_summary = scan_result.model_dump(mode="json")
+
+        backup_path = create_backup(source, backup_dir)
+        report.backup_path = str(backup_path)
+        final_path = generate_output_path(source, output_dir)
+        temp_path = temp_dir / final_path.name
+
+        document = Document(str(source))
+        text_report = format_body_text_and_paragraphs(document, template)
+        heading_report = format_body_headings(document, template)
+        table_report = format_document_tables(document, template)
+        _populate_change_counts(report, text_report, heading_report, table_report)
+        document.save(str(temp_path))
+
+        # Reopen once to ensure the saved output is readable before integrity comparison.
+        Document(str(temp_path))
+        integrity = compare_fingerprints(
+            create_document_fingerprint(source),
+            create_document_fingerprint(temp_path),
+        )
+        report.integrity_passed = integrity.passed
+        report.integrity_differences = [difference.message for difference in integrity.differences]
+        if not integrity.passed:
+            raise DocumentFormatterError("; ".join(report.integrity_differences))
+
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(temp_path, final_path)
+        temp_path = None
+        report.status = "success"
+        report.output_path = str(final_path)
+        report.output_file_name = final_path.name
+    except Exception as exc:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+        report.status = "skipped" if source_path.name.startswith("~$") else "failed"
+        report.failure_reason = str(exc)
+    return _finish(report)
+
+
+def _populate_change_counts(
+    report: SingleFileReport,
+    text_report: DocumentFormatReport,
+    heading_report: DocumentFormatReport,
+    table_report: TableFormatReport,
+) -> None:
+    paragraph_text_report = text_report.paragraph_report.text
+    formatted_runs = (
+        paragraph_text_report.formatted_runs if paragraph_text_report is not None else 0
+    )
+    report.modified_font_count = formatted_runs
+    report.modified_font_size_count = formatted_runs
+    report.modified_paragraph_count = text_report.paragraph_report.formatted_paragraphs
+    report.modified_heading_count = heading_report.heading_report.formatted_headings
+    report.modified_table_count = table_report.formatted_tables
+    report.modified_cell_count = table_report.formatted_cells
+    report.cleaned_line_break_count = table_report.cleaned_paragraphs
+    report.skipped_special_tail_count = len(table_report.skipped_rows)
+
+
+def _finish(report: SingleFileReport) -> SingleFileReport:
+    report.finish_time = datetime.now()
+    return report
