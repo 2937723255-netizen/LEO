@@ -158,14 +158,16 @@ def test_relationship_content_change_is_detected_by_hash(tmp_path: Path) -> None
     doc.save(str(source))
 
     with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(output, "w") as changed:
+        styles_content = original.read("word/styles.xml")
         for info in original.infolist():
             content = original.read(info.filename)
             if info.filename == "word/_rels/document.xml.rels":
                 content = content.replace(
-                    b"</Relationships>",
-                    b"<!--changed--></Relationships>",
-                )
+                    b"Target=\"styles.xml\"",
+                    b"Target=\"changed-styles.xml\"",
+                    )
             changed.writestr(info, content)
+        changed.writestr("word/changed-styles.xml", styles_content)
 
     report = compare_fingerprints(
         create_document_fingerprint(source),
@@ -174,3 +176,25 @@ def test_relationship_content_change_is_detected_by_hash(tmp_path: Path) -> None
 
     assert report.passed is False
     assert any(diff.field == "relationship_file_hashes" for diff in report.differences)
+
+
+def test_media_directory_zip_entry_is_not_counted_as_media_file(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    with_directory = tmp_path / "with-directory.docx"
+    doc = Document()
+    doc.add_paragraph("source")
+    doc.save(str(source))
+
+    with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(
+        with_directory,
+        "w",
+    ) as changed:
+        for info in original.infolist():
+            changed.writestr(info, original.read(info.filename))
+        changed.writestr("word/media/", b"")
+
+    source_fingerprint = create_document_fingerprint(source)
+    directory_fingerprint = create_document_fingerprint(with_directory)
+
+    assert directory_fingerprint.media_files == source_fingerprint.media_files
+    assert directory_fingerprint.media_file_count == source_fingerprint.media_file_count

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import zipfile
 from pathlib import Path
@@ -90,8 +91,10 @@ def create_document_fingerprint(path: Path) -> DocumentFingerprint:
             if name.startswith("word/") and name.endswith(".xml")
         ]
         relationship_files = sorted(name for name in names if name.endswith(".rels"))
-        media_files = sorted(name for name in names if name.startswith("word/media/"))
-        relationship_file_hashes = _member_hashes(archive, relationship_files)
+        media_files = sorted(
+            name for name in names if name.startswith("word/media/") and not name.endswith("/")
+        )
+        relationship_file_hashes = _relationship_hashes(archive, relationship_files)
         media_file_hashes = _member_hashes(archive, media_files)
 
     return DocumentFingerprint(
@@ -201,6 +204,32 @@ def _member_hashes(archive: zipfile.ZipFile, names: list[str]) -> dict[str, str]
     hashes: dict[str, str] = {}
     for name in names:
         hashes[name] = hashlib.sha256(archive.read(name)).hexdigest()
+    return hashes
+
+
+def _relationship_hashes(archive: zipfile.ZipFile, names: list[str]) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for name in names:
+        root = _read_xml_member(archive, name)
+        relationships = []
+        for child in root:
+            if etree.QName(child).localname != "Relationship":
+                continue
+            relationships.append(
+                {
+                    "Id": child.get("Id", ""),
+                    "Target": child.get("Target", ""),
+                    "TargetMode": child.get("TargetMode", ""),
+                    "Type": child.get("Type", ""),
+                }
+            )
+        payload = json.dumps(
+            sorted(relationships, key=lambda item: (item["Id"], item["Type"], item["Target"])),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        hashes[name] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     return hashes
 
 
