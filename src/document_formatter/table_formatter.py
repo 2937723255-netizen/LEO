@@ -130,7 +130,10 @@ def _format_table(
         for cell_index, cell in enumerate(_unique_cells(row)):
             cell_path = f"{path} row {row_index} cell {cell_index}"
             _format_cell(cell, table_rule, report, cell_path)
-            if table_rule.process_nested_tables.value:
+            if (
+                table_rule.process_nested_tables.mode is RuleMode.MODIFY
+                and table_rule.process_nested_tables.value
+            ):
                 for nested_index, nested_table in enumerate(cell.tables):
                     _format_table(
                         nested_table,
@@ -181,17 +184,22 @@ def _clean_cell_paragraphs(
     report: TableFormatReport,
     path: str,
 ) -> None:
-    if not (
-        table_rule.remove_leading_trailing_blank_lines.value
-        or table_rule.remove_repeated_extra_line_breaks.value
-    ):
+    remove_edges = (
+        table_rule.remove_leading_trailing_blank_lines.mode is RuleMode.MODIFY
+        and table_rule.remove_leading_trailing_blank_lines.value
+    )
+    remove_repeated = (
+        table_rule.remove_repeated_extra_line_breaks.mode is RuleMode.MODIFY
+        and table_rule.remove_repeated_extra_line_breaks.value
+    )
+    if not (remove_edges or remove_repeated):
         return
     paragraphs = list(cell.paragraphs)
     removable_indexes: set[int] = set()
-    if table_rule.remove_leading_trailing_blank_lines.value:
+    if remove_edges:
         removable_indexes.update(_leading_blank_indexes(paragraphs))
         removable_indexes.update(_trailing_blank_indexes(paragraphs))
-    if table_rule.remove_repeated_extra_line_breaks.value:
+    if remove_repeated:
         removable_indexes.update(_repeated_blank_indexes(paragraphs))
     for index in sorted(removable_indexes, reverse=True):
         if len(cell.paragraphs) <= 1:
@@ -211,7 +219,7 @@ def _tail_rows_to_skip(
     report: TableFormatReport,
     path: str,
 ) -> set[int]:
-    if not tail_rule.enabled.value:
+    if tail_rule.enabled.mode is not RuleMode.MODIFY or not tail_rule.enabled.value:
         return set()
     rows = list(table.rows)
     start = max(0, len(rows) - tail_rule.rows_to_check.value)

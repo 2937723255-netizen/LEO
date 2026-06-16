@@ -15,7 +15,13 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from document_formatter.exceptions import FormattingSafetyError
-from document_formatter.models import Alignment, FormatTemplate, RuleValue, VerticalAlignment
+from document_formatter.models import (
+    Alignment,
+    FormatTemplate,
+    RuleMode,
+    RuleValue,
+    VerticalAlignment,
+)
 from document_formatter.table_formatter import TableStructureSnapshot, format_document_tables
 
 _ONE_PIXEL_PNG = (
@@ -124,6 +130,21 @@ def test_processes_nested_tables_when_enabled() -> None:
     assert report.formatted_tables == 2
 
 
+def test_keep_mode_prevents_nested_table_processing_even_when_value_true() -> None:
+    document = Document()
+    table = document.add_table(rows=1, cols=3)
+    nested = table.cell(0, 0).add_table(rows=1, cols=1)
+    nested.cell(0, 0).text = "nested"
+    template = _template()
+    template.table.process_nested_tables = RuleValue(mode=RuleMode.KEEP, value=True)
+
+    report = format_document_tables(document, template)
+
+    nested_run = nested.cell(0, 0).paragraphs[0].runs[0]
+    assert nested_run.font.size is None
+    assert report.formatted_tables == 1
+
+
 def test_skips_user_specified_table_and_records_report() -> None:
     document = Document()
     first = document.add_table(rows=1, cols=3)
@@ -149,6 +170,43 @@ def test_skips_tail_rows_with_one_or_two_effective_cells(cols: int) -> None:
 
     assert report.skipped_rows
     assert table.rows[-1].cells[0].paragraphs[0].runs[0].font.size is None
+
+
+def test_keep_mode_prevents_tail_row_skipping_even_when_enabled() -> None:
+    document = Document()
+    table = document.add_table(rows=2, cols=1)
+    table.cell(0, 0).text = "body"
+    table.cell(1, 0).text = "signature"
+    template = _template(tail_enabled=True)
+    template.table_tail.enabled = RuleValue(mode=RuleMode.KEEP, value=True)
+
+    report = format_document_tables(document, template)
+
+    assert report.skipped_rows == []
+    assert table.rows[-1].cells[0].paragraphs[0].runs[0].font.size == Pt(11)
+
+
+def test_keep_mode_prevents_blank_paragraph_cleanup_even_when_value_true() -> None:
+    document = Document()
+    table = document.add_table(rows=1, cols=3)
+    cell = table.cell(0, 0)
+    cell.text = ""
+    cell.add_paragraph("body")
+    cell.add_paragraph("")
+    template = _template()
+    template.table.remove_leading_trailing_blank_lines = RuleValue(
+        mode=RuleMode.KEEP,
+        value=True,
+    )
+    template.table.remove_repeated_extra_line_breaks = RuleValue(
+        mode=RuleMode.KEEP,
+        value=True,
+    )
+
+    report = format_document_tables(document, template)
+
+    assert report.cleaned_paragraphs == 0
+    assert [paragraph.text for paragraph in cell.paragraphs] == ["", "body", ""]
 
 
 def test_does_not_skip_three_cell_tail_without_keyword() -> None:
