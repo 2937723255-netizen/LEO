@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from app import (
     PROJECT_ROOT,
+    _apply_common_format_updates,
     _friendly_error,
     _human_file_size,
     _resolve_user_folder,
@@ -16,6 +17,7 @@ from app import (
     _zip_outputs,
 )
 
+from document_formatter.models import Alignment, FormatTemplate, RuleMode, VerticalAlignment
 from document_formatter.report_generator import BatchSummaryReport, SingleFileReport
 
 
@@ -31,6 +33,12 @@ def test_friendly_error_messages() -> None:
 
 def test_resolve_user_folder_relative() -> None:
     assert _resolve_user_folder("output", PROJECT_ROOT / "output") == PROJECT_ROOT / "output"
+
+
+def test_resolve_user_folder_allows_project_absolute_path() -> None:
+    output = PROJECT_ROOT / "output" / "custom"
+
+    assert _resolve_user_folder(output, PROJECT_ROOT / "output") == output
 
 
 def test_resolve_user_folder_rejects_project_escape(tmp_path: Path) -> None:
@@ -74,6 +82,48 @@ def test_save_uploaded_files_rejects_oversized_file(
 
     with pytest.raises(ValueError, match="safety size"):
         _save_uploaded_files([Upload()])
+
+
+def test_apply_common_format_updates_changes_only_supported_fields() -> None:
+    template = FormatTemplate(name="ui")
+    protect_images_before = template.protection.protect_images
+
+    _apply_common_format_updates(
+        template,
+        {
+            "text.chinese_font": "仿宋",
+            "text.english_font": "Arial",
+            "text.font_size_pt": 11.0,
+            "paragraph.alignment": Alignment.CENTER,
+            "paragraph.first_line_indent_chars": 2.0,
+            "paragraph.line_spacing": 1.5,
+            "heading.enabled": True,
+            "heading.font": "黑体",
+            "heading.font_size_pt": 15.0,
+            "heading.bold": True,
+            "heading.alignment": Alignment.CENTER,
+            "table.font": "宋体",
+            "table.font_size_pt": 10.5,
+            "table.horizontal_alignment": Alignment.CENTER,
+            "table.vertical_alignment": VerticalAlignment.CENTER,
+            "table_tail.enabled": True,
+            "table_tail.rows_to_check": 4,
+            "table_tail.skip_keywords": ["签字", "日期"],
+        },
+        sync_state=False,
+    )
+
+    assert template.text.chinese_font.value == "仿宋"
+    assert template.text.chinese_font.mode is RuleMode.MODIFY
+    assert template.text.english_font.value == "Arial"
+    assert template.text.font_size_pt.value == 11.0
+    assert template.paragraph.alignment.value is Alignment.CENTER
+    assert template.heading.font.value == "黑体"
+    assert template.heading.font_size_pt.value == 15.0
+    assert template.table.horizontal_alignment.value is Alignment.CENTER
+    assert template.table.vertical_alignment.value is VerticalAlignment.CENTER
+    assert template.table_tail.skip_keywords.value == ["签字", "日期"]
+    assert template.protection.protect_images == protect_images_before
 
 
 def test_zip_outputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,14 +8,20 @@ import shutil
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import streamlit as st
 from pydantic import ValidationError
 
 from document_formatter.batch_processor import process_batch
 from document_formatter.file_manager import unique_path
-from document_formatter.models import FormatTemplate
+from document_formatter.models import (
+    Alignment,
+    FormatTemplate,
+    RuleMode,
+    RuleValue,
+    VerticalAlignment,
+)
 from document_formatter.report_generator import BatchSummaryReport
 from document_formatter.scanner import DocumentScanFailure, scan_document
 from document_formatter.template_manager import TemplateManager
@@ -120,9 +126,11 @@ def _render_file_panel() -> None:
     output_folder = st.text_input(
         "选择输出文件夹",
         value="output",
-        help="界面不会执行打开目录等系统命令。",
+        help="只能填写项目目录内的文件夹，例如 output 或 output/本次处理。",
     )
+    _render_project_folder_hint(output_folder, DEFAULT_OUTPUT_DIR, "输出")
     reports_folder = st.text_input("报告文件夹", value="reports")
+    _render_project_folder_hint(reports_folder, DEFAULT_REPORTS_DIR, "报告")
 
     st.session_state["output_folder"] = output_folder
     st.session_state["reports_folder"] = reports_folder
@@ -211,39 +219,163 @@ def _render_template_panel() -> None:
 
 def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        st.text_input("中文字体", value=template.text.chinese_font.value, disabled=True)
-        st.text_input("英文字体", value=template.text.english_font.value, disabled=True)
-        st.number_input("字号", value=float(template.text.font_size_pt.value), disabled=True)
-        st.caption("当前阶段建议通过 JSON 编辑模板，默认规则保持保守。")
+        chinese_font = st.text_input("中文字体", value=template.text.chinese_font.value)
+        english_font = st.text_input("英文字体", value=template.text.english_font.value)
+        font_size = st.number_input(
+            "字号",
+            min_value=5.0,
+            max_value=72.0,
+            value=float(template.text.font_size_pt.value),
+            step=0.5,
+        )
+        _apply_common_format_updates(
+            template,
+            {
+                "text.chinese_font": chinese_font,
+                "text.english_font": english_font,
+                "text.font_size_pt": font_size,
+            },
+        )
+        st.caption("表单会更新当前模板；点击“保存模板”后写入 JSON 文件。")
 
 
 def _render_paragraph_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        st.write(f"对齐方式：{template.paragraph.alignment.value}")
-        st.write(f"首行缩进：{template.paragraph.first_line_indent_chars.value} 字符")
-        st.write(f"行距：{template.paragraph.line_spacing.value}")
+        alignment_options = [value for value in Alignment if value is not Alignment.AUTO]
+        current_alignment = template.paragraph.alignment.value
+        alignment = st.selectbox(
+            "段落对齐",
+            alignment_options,
+            index=alignment_options.index(current_alignment)
+            if current_alignment in alignment_options
+            else 0,
+            format_func=lambda value: value.value,
+        )
+        first_line_indent = st.number_input(
+            "首行缩进字符数",
+            min_value=0.0,
+            max_value=8.0,
+            value=float(template.paragraph.first_line_indent_chars.value),
+            step=0.5,
+        )
+        line_spacing = st.number_input(
+            "行距",
+            min_value=0.5,
+            max_value=5.0,
+            value=float(template.paragraph.line_spacing.value),
+            step=0.1,
+        )
+        _apply_common_format_updates(
+            template,
+            {
+                "paragraph.alignment": alignment,
+                "paragraph.first_line_indent_chars": first_line_indent,
+                "paragraph.line_spacing": line_spacing,
+            },
+        )
 
 
 def _render_heading_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        st.write(f"启用标题处理：{template.heading.enabled.value}")
-        st.write(f"根据 Word 样式识别：{template.heading.detect_by_word_style.value}")
-        st.write(f"根据编号识别：{template.heading.detect_by_numbering.value}")
+        enabled = st.checkbox("启用标题处理", value=template.heading.enabled.value)
+        font = st.text_input("标题字体", value=template.heading.font.value)
+        font_size = st.number_input(
+            "标题字号",
+            min_value=5.0,
+            max_value=72.0,
+            value=float(template.heading.font_size_pt.value),
+            step=0.5,
+        )
+        bold = st.checkbox("标题加粗", value=template.heading.bold.value)
+        alignment_options = [value for value in Alignment if value is not Alignment.AUTO]
+        current_alignment = template.heading.alignment.value
+        alignment = st.selectbox(
+            "标题对齐",
+            alignment_options,
+            index=alignment_options.index(current_alignment)
+            if current_alignment in alignment_options
+            else 0,
+            format_func=lambda value: value.value,
+        )
+        _apply_common_format_updates(
+            template,
+            {
+                "heading.enabled": enabled,
+                "heading.font": font,
+                "heading.font_size_pt": font_size,
+                "heading.bold": bold,
+                "heading.alignment": alignment,
+            },
+        )
 
 
 def _render_table_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        st.write(f"表格字体：{template.table.font.value}")
-        st.write(f"表格字号：{template.table.font_size_pt.value}")
-        st.write(f"水平对齐：{template.table.horizontal_alignment.value}")
-        st.write(f"垂直对齐：{template.table.vertical_alignment.value}")
+        font = st.text_input("表格字体", value=template.table.font.value)
+        font_size = st.number_input(
+            "表格字号",
+            min_value=5.0,
+            max_value=72.0,
+            value=float(template.table.font_size_pt.value),
+            step=0.5,
+        )
+        horizontal_options = [value for value in Alignment if value is not Alignment.AUTO]
+        current_horizontal = template.table.horizontal_alignment.value
+        horizontal_alignment = st.selectbox(
+            "表格水平对齐",
+            horizontal_options,
+            index=horizontal_options.index(current_horizontal)
+            if current_horizontal in horizontal_options
+            else 0,
+            format_func=lambda value: value.value,
+        )
+        vertical_options = [
+            value for value in VerticalAlignment if value is not VerticalAlignment.AUTO
+        ]
+        current_vertical = template.table.vertical_alignment.value
+        vertical_alignment = st.selectbox(
+            "表格垂直对齐",
+            vertical_options,
+            index=vertical_options.index(current_vertical)
+            if current_vertical in vertical_options
+            else 0,
+            format_func=lambda value: value.value,
+        )
+        _apply_common_format_updates(
+            template,
+            {
+                "table.font": font,
+                "table.font_size_pt": font_size,
+                "table.horizontal_alignment": horizontal_alignment,
+                "table.vertical_alignment": vertical_alignment,
+            },
+        )
 
 
 def _render_table_tail_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        st.write(f"启用特殊表尾保护：{template.table_tail.enabled.value}")
-        st.write(f"检查最后行数：{template.table_tail.rows_to_check.value}")
-        st.write("跳过关键词：" + "、".join(template.table_tail.skip_keywords.value))
+        enabled = st.checkbox("启用表尾特殊区域保护", value=template.table_tail.enabled.value)
+        rows_to_check = st.number_input(
+            "检查最后行数",
+            min_value=1,
+            max_value=20,
+            value=int(template.table_tail.rows_to_check.value),
+            step=1,
+        )
+        keywords = st.text_input(
+            "跳过关键词（用逗号分隔）",
+            value=",".join(template.table_tail.skip_keywords.value),
+        )
+        _apply_common_format_updates(
+            template,
+            {
+                "table_tail.enabled": enabled,
+                "table_tail.rows_to_check": rows_to_check,
+                "table_tail.skip_keywords": [
+                    keyword.strip() for keyword in keywords.split(",") if keyword.strip()
+                ],
+            },
+        )
 
 
 def _render_protection_editor(tab: Any, template: FormatTemplate) -> None:
@@ -254,6 +386,93 @@ def _render_protection_editor(tab: Any, template: FormatTemplate) -> None:
         st.write(f"保护页眉：{protection.protect_header.value}")
         st.write(f"保护页脚：{protection.protect_footer.value}")
         st.write(f"保护图片：{protection.protect_images.value}")
+
+
+def _apply_common_format_updates(
+    template: FormatTemplate,
+    updates: dict[str, object],
+    *,
+    sync_state: bool = True,
+) -> None:
+    """Apply safe first-version UI fields to the active template."""
+    for field, value in updates.items():
+        if field == "text.chinese_font":
+            template.text.chinese_font = RuleValue(mode=RuleMode.MODIFY, value=str(value))
+        elif field == "text.english_font":
+            template.text.english_font = RuleValue(mode=RuleMode.MODIFY, value=str(value))
+        elif field == "text.font_size_pt":
+            template.text.font_size_pt = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=float(cast(str | int | float, value)),
+            )
+        elif field == "paragraph.alignment":
+            template.paragraph.alignment = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=cast(Alignment, value),
+            )
+        elif field == "paragraph.first_line_indent_chars":
+            template.paragraph.first_line_indent_chars = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=float(cast(str | int | float, value)),
+            )
+        elif field == "paragraph.line_spacing":
+            template.paragraph.line_spacing = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=float(cast(str | int | float, value)),
+            )
+        elif field == "heading.enabled":
+            template.heading.enabled = RuleValue(mode=RuleMode.MODIFY, value=bool(value))
+        elif field == "heading.font":
+            template.heading.font = RuleValue(mode=RuleMode.MODIFY, value=str(value))
+        elif field == "heading.font_size_pt":
+            template.heading.font_size_pt = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=float(cast(str | int | float, value)),
+            )
+        elif field == "heading.bold":
+            template.heading.bold = RuleValue(mode=RuleMode.MODIFY, value=bool(value))
+        elif field == "heading.alignment":
+            template.heading.alignment = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=cast(Alignment, value),
+            )
+        elif field == "table.font":
+            template.table.font = RuleValue(mode=RuleMode.MODIFY, value=str(value))
+        elif field == "table.font_size_pt":
+            template.table.font_size_pt = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=float(cast(str | int | float, value)),
+            )
+        elif field == "table.horizontal_alignment":
+            template.table.horizontal_alignment = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=cast(Alignment, value),
+            )
+        elif field == "table.vertical_alignment":
+            template.table.vertical_alignment = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=cast(VerticalAlignment, value),
+            )
+        elif field == "table_tail.enabled":
+            template.table_tail.enabled = RuleValue(mode=RuleMode.MODIFY, value=bool(value))
+        elif field == "table_tail.rows_to_check":
+            template.table_tail.rows_to_check = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=int(cast(str | int | float, value)),
+            )
+        elif field == "table_tail.skip_keywords":
+            keywords = [str(keyword) for keyword in value] if isinstance(value, list) else []
+            template.table_tail.skip_keywords = RuleValue(mode=RuleMode.MODIFY, value=keywords)
+    if sync_state:
+        _set_template_state(template)
+
+
+def _set_template_state(template: FormatTemplate) -> None:
+    st.session_state["template_json"] = json.dumps(
+        template.model_dump(mode="json"),
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 def _render_result_panel() -> None:
@@ -539,6 +758,14 @@ def _human_file_size(size: int) -> str:
     if size < 1024 * 1024:
         return f"{size / 1024:.1f} KB"
     return f"{size / 1024 / 1024:.1f} MB"
+
+
+def _render_project_folder_hint(value: object, default: Path, label: str) -> None:
+    try:
+        resolved = _resolve_user_folder(value, default)
+        st.caption(f"{label}目录：{resolved.relative_to(PROJECT_ROOT)}")
+    except ValueError:
+        st.error(f"{label}目录必须位于项目目录内。")
 
 
 def _resolve_user_folder(value: object, default: Path) -> Path:
