@@ -106,6 +106,7 @@ def _render_file_panel() -> None:
             logging.exception("upload save failed")
             st.error(_friendly_error(str(exc)))
             saved = []
+            return
         st.success(f"已添加 {len(saved)} 个上传文件")
 
     input_folder = st.text_input(
