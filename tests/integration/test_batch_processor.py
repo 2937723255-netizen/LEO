@@ -136,7 +136,28 @@ def test_batch_output_permission_failure(tmp_path: Path, monkeypatch: pytest.Mon
 
     assert report.failure_count == 1
     assert "output denied" in report.files[0].failure_reason
-    assert not list((output_dir / f".tmp_{report.batch_id}").glob("*.docx"))
+    temp_dir = output_dir / f".tmp_{report.batch_id}"
+    assert not temp_dir.exists() or not list(temp_dir.glob("*.docx"))
+
+
+def test_batch_id_is_sanitized_before_temp_cleanup(tmp_path: Path) -> None:
+    backup_dir, output_dir, reports_dir = _dirs(tmp_path)
+    source = _docx(tmp_path / "source.docx")
+
+    report = process_batch(
+        [source],
+        FormatTemplate(),
+        backup_dir,
+        output_dir,
+        reports_dir,
+        batch_id="../unsafe/id",
+    )
+
+    assert report.success_count == 1
+    assert ".." not in report.batch_id
+    assert "/" not in report.batch_id
+    assert "\\" not in report.batch_id
+    assert not list(output_dir.glob(".tmp_*"))
 
 
 def test_batch_midway_exception_isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,6 +14,7 @@ import streamlit as st
 from pydantic import ValidationError
 
 from document_formatter.batch_processor import process_batch
+from document_formatter.file_manager import unique_path
 from document_formatter.models import FormatTemplate
 from document_formatter.report_generator import BatchSummaryReport
 from document_formatter.scanner import DocumentScanFailure, scan_document
@@ -28,6 +29,8 @@ LOG_DIR = RUNTIME_DIR / "logs"
 DEFAULT_BACKUP_DIR = PROJECT_ROOT / "backup"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "output"
 DEFAULT_REPORTS_DIR = PROJECT_ROOT / "reports"
+MAX_UPLOAD_FILE_SIZE = 200 * 1024 * 1024
+MAX_UPLOAD_TOTAL_SIZE = 500 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -96,8 +99,13 @@ def _render_file_panel() -> None:
         help="上传文件会先保存到项目内临时目录，处理结束后清理。",
     )
     if uploaded_files:
-        saved = _save_uploaded_files(uploaded_files)
-        _merge_selected_files(saved)
+        try:
+            saved = _save_uploaded_files(uploaded_files)
+            _merge_selected_files(saved)
+        except Exception as exc:
+            logging.exception("upload save failed")
+            st.error(_friendly_error(str(exc)))
+            saved = []
         st.success(f"已添加 {len(saved)} 个上传文件")
 
     input_folder = st.text_input(
@@ -344,8 +352,14 @@ def _render_report_downloads(report: BatchSummaryReport) -> None:
 def _save_uploaded_files(uploaded_files: list[Any]) -> list[Path]:
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
+    total_size = 0
     for uploaded in uploaded_files:
-        target = UPLOAD_DIR / Path(uploaded.name).name
+        size = int(getattr(uploaded, "size", 0))
+        total_size += size
+        if size > MAX_UPLOAD_FILE_SIZE or total_size > MAX_UPLOAD_TOTAL_SIZE:
+            msg = "uploaded files exceed the local safety size limit"
+            raise ValueError(msg)
+        target = unique_path(UPLOAD_DIR / Path(uploaded.name).name)
         target.write_bytes(uploaded.getbuffer())
         saved.append(target)
     return saved
@@ -360,7 +374,7 @@ def _merge_selected_files(paths: list[Path]) -> None:
 
 def _add_files_from_folder(folder_text: str) -> None:
     try:
-        folder = Path(folder_text)
+        folder = _resolve_user_folder(folder_text, PROJECT_ROOT / "input")
         if not folder.exists() or not folder.is_dir():
             st.error("输入文件夹不存在或不可读取。")
             return
@@ -503,6 +517,7 @@ def _zip_outputs(report: BatchSummaryReport) -> Path | None:
     output_paths = [path for path in output_paths if path.exists()]
     if not output_paths:
         return None
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = RUNTIME_DIR / f"outputs_{report.batch_id}.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in output_paths:
@@ -512,6 +527,7 @@ def _zip_outputs(report: BatchSummaryReport) -> Path | None:
 
 def _cleanup_uploads() -> None:
     if UPLOAD_DIR.exists():
+        _assert_project_child(UPLOAD_DIR)
         shutil.rmtree(UPLOAD_DIR, ignore_errors=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -527,11 +543,21 @@ def _human_file_size(size: int) -> str:
 def _resolve_user_folder(value: object, default: Path) -> Path:
     text = str(value or "").strip()
     if not text:
-        return default
+        return _assert_project_child(default)
     path = Path(text)
     if path.is_absolute():
-        return path
-    return PROJECT_ROOT / path
+        return _assert_project_child(path)
+    return _assert_project_child(PROJECT_ROOT / path)
+
+
+def _assert_project_child(path: Path) -> Path:
+    resolved = path.resolve(strict=False)
+    try:
+        resolved.relative_to(PROJECT_ROOT)
+    except ValueError as exc:
+        msg = "path must stay inside the project directory"
+        raise ValueError(msg) from exc
+    return resolved
 
 
 def _friendly_error(message: str) -> str:

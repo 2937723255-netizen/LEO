@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from docx import Document
 from document_formatter.exceptions import IntegrityCheckError
 from document_formatter.protection import (
     DocumentFingerprint,
+    _assert_safe_failed_output,
     compare_fingerprints,
     create_document_fingerprint,
     verify_output_integrity,
@@ -41,7 +43,9 @@ def _fingerprint(**overrides: object) -> DocumentFingerprint:
         "page_break_count": 0,
         "text_box_count": 0,
         "relationship_files": ["word/_rels/document.xml.rels"],
+        "relationship_file_hashes": {"word/_rels/document.xml.rels": "abc"},
         "media_files": [],
+        "media_file_hashes": {},
         "media_file_count": 0,
     }
     data.update(overrides)
@@ -77,27 +81,63 @@ def test_explicitly_allowed_field_can_change() -> None:
     assert report.passed is True
 
 
-def test_failed_output_is_deleted(tmp_path: Path) -> None:
+def test_failed_output_is_not_deleted_without_allowed_directory(tmp_path: Path) -> None:
     source = tmp_path / "source.docx"
     output = tmp_path / "output.docx"
     doc = Document()
-    doc.add_paragraph("原文")
+    doc.add_paragraph("source")
     doc.save(str(source))
     changed = Document()
-    changed.add_paragraph("原文")
-    changed.add_paragraph("多一段")
+    changed.add_paragraph("source")
+    changed.add_paragraph("extra")
     changed.save(str(output))
 
     with pytest.raises(IntegrityCheckError):
         verify_output_integrity(source, output)
 
+    assert output.exists()
+
+
+def test_failed_output_is_deleted_inside_allowed_directory(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    output = output_dir / "output.docx"
+    doc = Document()
+    doc.add_paragraph("source")
+    doc.save(str(source))
+    changed = Document()
+    changed.add_paragraph("source")
+    changed.add_paragraph("extra")
+    changed.save(str(output))
+
+    with pytest.raises(IntegrityCheckError):
+        verify_output_integrity(
+            source,
+            output,
+            delete_failed_output=True,
+            allowed_output_dir=output_dir,
+        )
+
     assert not output.exists()
+
+
+def test_failed_output_cleanup_rejects_source_path(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    doc = Document()
+    doc.add_paragraph("source")
+    doc.save(str(source))
+
+    with pytest.raises(IntegrityCheckError, match="original"):
+        _assert_safe_failed_output(source, source, tmp_path)
+
+    assert source.exists()
 
 
 def test_create_fingerprint_from_docx(tmp_path: Path) -> None:
     path = tmp_path / "doc.docx"
     doc = Document()
-    doc.add_paragraph("正文")
+    doc.add_paragraph("body")
     doc.add_table(rows=1, cols=2)
     doc.save(str(path))
 
@@ -107,3 +147,30 @@ def test_create_fingerprint_from_docx(tmp_path: Path) -> None:
     assert fingerprint.paragraph_count == 1
     assert fingerprint.table_count == 1
     assert fingerprint.table_cell_structure == [[2]]
+    assert fingerprint.relationship_file_hashes
+
+
+def test_relationship_content_change_is_detected_by_hash(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    output = tmp_path / "output.docx"
+    doc = Document()
+    doc.add_paragraph("source")
+    doc.save(str(source))
+
+    with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(output, "w") as changed:
+        for info in original.infolist():
+            content = original.read(info.filename)
+            if info.filename == "word/_rels/document.xml.rels":
+                content = content.replace(
+                    b"</Relationships>",
+                    b"<!--changed--></Relationships>",
+                )
+            changed.writestr(info, content)
+
+    report = compare_fingerprints(
+        create_document_fingerprint(source),
+        create_document_fingerprint(output),
+    )
+
+    assert report.passed is False
+    assert any(diff.field == "relationship_file_hashes" for diff in report.differences)

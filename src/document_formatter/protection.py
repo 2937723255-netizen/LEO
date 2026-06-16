@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import zipfile
 from pathlib import Path
@@ -59,7 +60,9 @@ class DocumentFingerprint(BaseModel):
     page_break_count: int = 0
     text_box_count: int = 0
     relationship_files: list[str] = Field(default_factory=list)
+    relationship_file_hashes: dict[str, str] = Field(default_factory=dict)
     media_files: list[str] = Field(default_factory=list)
+    media_file_hashes: dict[str, str] = Field(default_factory=dict)
     media_file_count: int = 0
 
 
@@ -88,6 +91,8 @@ def create_document_fingerprint(path: Path) -> DocumentFingerprint:
         ]
         relationship_files = sorted(name for name in names if name.endswith(".rels"))
         media_files = sorted(name for name in names if name.startswith("word/media/"))
+        relationship_file_hashes = _member_hashes(archive, relationship_files)
+        media_file_hashes = _member_hashes(archive, media_files)
 
     return DocumentFingerprint(
         file_name=source.name,
@@ -124,7 +129,9 @@ def create_document_fingerprint(path: Path) -> DocumentFingerprint:
         page_break_count=_count_xpath(xml_roots, './/w:br[@w:type="page"]'),
         text_box_count=_count_xpath(xml_roots, ".//w:txbxContent | .//v:textbox"),
         relationship_files=relationship_files,
+        relationship_file_hashes=relationship_file_hashes,
         media_files=media_files,
+        media_file_hashes=media_file_hashes,
         media_file_count=len(media_files),
     )
 
@@ -163,7 +170,8 @@ def verify_output_integrity(
     source_path: Path,
     output_path: Path,
     failure_dir: Path | None = None,
-    delete_failed_output: bool = True,
+    delete_failed_output: bool = False,
+    allowed_output_dir: Path | None = None,
 ) -> IntegrityReport:
     """Verify output against source and remove or move unsafe output on failure."""
     before = create_document_fingerprint(source_path)
@@ -172,8 +180,10 @@ def verify_output_integrity(
     if report.passed:
         return report
     if delete_failed_output:
+        _assert_safe_failed_output(source_path, output_path, allowed_output_dir)
         output_path.unlink(missing_ok=True)
     elif failure_dir is not None:
+        _assert_safe_failed_output(source_path, output_path, allowed_output_dir)
         failure_dir.mkdir(parents=True, exist_ok=True)
         shutil.move(str(output_path), str(failure_dir / output_path.name))
     msg = "; ".join(d.message for d in report.differences)
@@ -185,6 +195,34 @@ def _read_xml_member(archive: zipfile.ZipFile, name: str) -> etree._Element:
         return etree.fromstring(archive.read(name))
     except (KeyError, etree.XMLSyntaxError):
         return etree.Element("missing")
+
+
+def _member_hashes(archive: zipfile.ZipFile, names: list[str]) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for name in names:
+        hashes[name] = hashlib.sha256(archive.read(name)).hexdigest()
+    return hashes
+
+
+def _assert_safe_failed_output(
+    source_path: Path,
+    output_path: Path,
+    allowed_output_dir: Path | None,
+) -> None:
+    source = source_path.resolve(strict=False)
+    output = output_path.resolve(strict=False)
+    if output == source:
+        msg = "refusing to remove or move the original document"
+        raise IntegrityCheckError(msg)
+    if allowed_output_dir is None:
+        msg = "failed output cleanup requires an explicit allowed output directory"
+        raise IntegrityCheckError(msg)
+    allowed = allowed_output_dir.resolve(strict=False)
+    try:
+        output.relative_to(allowed)
+    except ValueError as exc:
+        msg = "failed output path is outside the allowed output directory"
+        raise IntegrityCheckError(msg) from exc
 
 
 def _page_sizes(document: Any) -> list[str]:

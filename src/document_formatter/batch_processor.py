@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterable
 from datetime import datetime
@@ -15,6 +16,7 @@ from document_formatter.exceptions import DocumentFormatterError
 from document_formatter.file_manager import (
     create_backup,
     generate_output_path,
+    safe_filename,
     validate_docx_file,
 )
 from document_formatter.models import FormatTemplate
@@ -33,6 +35,7 @@ from document_formatter.scanner import DocumentScanFailure, scan_document
 from document_formatter.table_formatter import TableFormatReport, format_document_tables
 
 ProgressCallback = Callable[[SingleFileReport], None]
+_BATCH_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def process_batch(
@@ -53,8 +56,8 @@ def process_batch(
         start_time=started,
         total_count=len(paths),
     )
-    temp_dir = output_dir / f".tmp_{batch.batch_id}"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    batch.batch_id = _safe_batch_id(batch.batch_id)
+    temp_dir = _temp_dir_for_batch(output_dir, batch.batch_id)
 
     for source_path in paths:
         report = _process_one_file(source_path, template, backup_dir, output_dir, temp_dir)
@@ -69,7 +72,7 @@ def process_batch(
             progress_callback(report)
 
     batch.finish_time = datetime.now()
-    shutil.rmtree(temp_dir, ignore_errors=True)
+    _cleanup_temp_dir(temp_dir, output_dir)
     return write_batch_reports(batch, reports_dir)
 
 
@@ -128,6 +131,7 @@ def _process_one_file(
         report.backup_path = str(backup_path)
         final_path = generate_output_path(source, output_dir)
         temp_path = temp_dir / final_path.name
+        temp_dir.mkdir(parents=True, exist_ok=True)
 
         document = Document(str(source))
         text_report = format_body_text_and_paragraphs(document, template)
@@ -184,3 +188,36 @@ def _populate_change_counts(
 def _finish(report: SingleFileReport) -> SingleFileReport:
     report.finish_time = datetime.now()
     return report
+
+
+def _safe_batch_id(batch_id: str) -> str:
+    """Return a filesystem-safe batch id without path separators."""
+    safe = safe_filename(batch_id, fallback="batch")
+    if not _BATCH_ID_PATTERN.fullmatch(safe):
+        safe = safe_filename("".join(char if char.isascii() else "_" for char in safe))
+    return safe
+
+
+def _temp_dir_for_batch(output_dir: Path, batch_id: str) -> Path:
+    """Build a temp directory path that must remain below the output directory."""
+    output_root = output_dir.resolve(strict=False)
+    temp_dir = (output_root / f".tmp_{batch_id}").resolve(strict=False)
+    try:
+        temp_dir.relative_to(output_root)
+    except ValueError as exc:
+        msg = "batch temporary directory must stay inside output directory"
+        raise DocumentFormatterError(msg) from exc
+    return temp_dir
+
+
+def _cleanup_temp_dir(temp_dir: Path, output_dir: Path) -> None:
+    """Remove only the controlled batch temp directory."""
+    output_root = output_dir.resolve(strict=False)
+    resolved_temp = temp_dir.resolve(strict=False)
+    try:
+        resolved_temp.relative_to(output_root)
+    except ValueError as exc:
+        msg = "refusing to clean temporary directory outside output directory"
+        raise DocumentFormatterError(msg) from exc
+    if resolved_temp.exists():
+        shutil.rmtree(resolved_temp)

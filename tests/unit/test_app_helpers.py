@@ -4,9 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
-from app import PROJECT_ROOT, _friendly_error, _human_file_size, _resolve_user_folder, _zip_outputs
+from app import (
+    PROJECT_ROOT,
+    _friendly_error,
+    _human_file_size,
+    _resolve_user_folder,
+    _save_uploaded_files,
+    _zip_outputs,
+)
 
 from document_formatter.report_generator import BatchSummaryReport, SingleFileReport
 
@@ -23,6 +31,49 @@ def test_friendly_error_messages() -> None:
 
 def test_resolve_user_folder_relative() -> None:
     assert _resolve_user_folder("output", PROJECT_ROOT / "output") == PROJECT_ROOT / "output"
+
+
+def test_resolve_user_folder_rejects_project_escape(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="project directory"):
+        _resolve_user_folder(tmp_path, PROJECT_ROOT / "output")
+
+
+def test_save_uploaded_files_uses_unique_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Upload:
+        def __init__(self, name: str, data: bytes) -> None:
+            self.name = name
+            self.size = len(data)
+            self._data = data
+
+        def getbuffer(self) -> bytes:
+            return self._data
+
+    monkeypatch.setattr("app.UPLOAD_DIR", tmp_path)
+
+    saved = _save_uploaded_files([Upload("same.docx", b"one"), Upload("same.docx", b"two")])
+
+    assert [path.name for path in saved] == ["same.docx", "same(1).docx"]
+    assert saved[0].read_bytes() == b"one"
+    assert saved[1].read_bytes() == b"two"
+
+
+def test_save_uploaded_files_rejects_oversized_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Upload:
+        name = "large.docx"
+        size = 2
+
+        def getbuffer(self) -> Any:
+            return b"large"
+
+    monkeypatch.setattr("app.UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr("app.MAX_UPLOAD_FILE_SIZE", 1)
+
+    with pytest.raises(ValueError, match="safety size"):
+        _save_uploaded_files([Upload()])
 
 
 def test_zip_outputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
