@@ -56,6 +56,30 @@ _FONT_SIZE_OPTIONS: dict[str, float] = {
     "七号": 5.5,
     "八号": 5.0,
 }
+_CHINESE_FONT_OPTIONS = [
+    "宋体",
+    "仿宋",
+    "黑体",
+    "楷体",
+    "微软雅黑",
+    "方正仿宋",
+    "方正黑体",
+    "方正楷体",
+    "华文宋体",
+    "华文仿宋",
+    "华文黑体",
+    "华文楷体",
+]
+_WESTERN_FONT_OPTIONS = [
+    "Times New Roman",
+    "Arial",
+    "Calibri",
+    "Cambria",
+    "Courier New",
+    "Georgia",
+    "Verdana",
+    "SimSun",
+]
 _TEXT_STRING_RULE_FIELDS = {
     "font_style",
     "complex_font",
@@ -294,8 +318,18 @@ def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
             st.markdown("**字体**")
             col_font, col_style, col_size = st.columns([1.4, 0.7, 0.7])
             with col_font:
-                chinese_font = st.text_input("中文字体", value=template.text.chinese_font.value)
-                english_font = st.text_input("西文字体", value=template.text.english_font.value)
+                chinese_font = _render_font_selectbox(
+                    "中文字体",
+                    template.text.chinese_font.value,
+                    _CHINESE_FONT_OPTIONS,
+                    key="text_chinese_font",
+                )
+                english_font = _render_font_selectbox(
+                    "西文字体",
+                    template.text.english_font.value,
+                    _WESTERN_FONT_OPTIONS,
+                    key="text_english_font",
+                )
             with col_style:
                 font_style = st.selectbox(
                     "字形",
@@ -316,9 +350,11 @@ def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
             st.markdown("**复杂文种**")
             complex_font_col, complex_style_col, complex_size_col = st.columns([1.4, 0.7, 0.7])
             with complex_font_col:
-                complex_font = st.text_input(
+                complex_font = _render_font_selectbox(
                     "复杂文种字体",
-                    value=template.text.complex_font.value,
+                    template.text.complex_font.value,
+                    _CHINESE_FONT_OPTIONS,
+                    key="text_complex_font",
                     help="保存到模板，第一版暂不实际处理复杂文种字体。",
                 )
             with complex_style_col:
@@ -669,7 +705,12 @@ def _render_paragraph_rule_editor(tab: Any, template: FormatTemplate) -> None:
 def _render_heading_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
         enabled = st.checkbox("启用标题处理", value=template.heading.enabled.value)
-        font = st.text_input("标题字体", value=template.heading.font.value)
+        font = _render_font_selectbox(
+            "标题字体",
+            template.heading.font.value,
+            _CHINESE_FONT_OPTIONS,
+            key="heading_font",
+        )
         font_size = _render_font_size_selectbox(
             "标题字号",
             template.heading.font_size_pt.value,
@@ -704,7 +745,12 @@ def _render_table_rule_editor(tab: Any, template: FormatTemplate) -> None:
             "正文中所有表格格式不调整",
             value=template.table.skip_all_table_formatting.value,
         )
-        font = st.text_input("表格字体", value=template.table.font.value)
+        font = _render_font_selectbox(
+            "表格字体",
+            template.table.font.value,
+            _CHINESE_FONT_OPTIONS,
+            key="table_font",
+        )
         font_size = _render_font_size_selectbox(
             "表格字号",
             template.table.font_size_pt.value,
@@ -810,6 +856,37 @@ def _font_size_pt_from_label(label: str) -> float:
         return float(label.removeprefix("自定义 ").removesuffix(" pt"))
     msg = f"unknown font size label: {label}"
     raise ValueError(msg)
+
+
+def _font_label_from_name(value: object, options: list[str]) -> str:
+    font_name = str(value)
+    return font_name if font_name in options else f"自定义：{font_name}"
+
+
+def _font_name_from_label(label: str) -> str:
+    return label.removeprefix("自定义：")
+
+
+def _render_font_selectbox(
+    label: str,
+    value: object,
+    options: list[str],
+    *,
+    key: str,
+    help: str | None = None,
+) -> str:
+    selected_label = _font_label_from_name(value, options)
+    select_options = list(options)
+    if selected_label not in select_options:
+        select_options.append(selected_label)
+    selected = st.selectbox(
+        label,
+        select_options,
+        index=select_options.index(selected_label),
+        key=key,
+        help=help,
+    )
+    return _font_name_from_label(selected)
 
 
 def _render_font_size_selectbox(label: str, value: object, *, key: str) -> float:

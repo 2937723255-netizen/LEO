@@ -11,6 +11,8 @@ from app import (
     PROJECT_ROOT,
     _apply_common_format_updates,
     _dedupe_paths,
+    _font_label_from_name,
+    _font_name_from_label,
     _font_size_label_from_pt,
     _font_size_pt_from_label,
     _friendly_error,
@@ -37,6 +39,15 @@ def test_font_size_label_mapping() -> None:
     assert _font_size_pt_from_label("四号") == 14.0
     assert _font_size_pt_from_label("小四") == 12.0
     assert _font_size_pt_from_label("自定义 13 pt") == 13.0
+
+
+def test_font_label_mapping() -> None:
+    options = ["宋体", "黑体"]
+
+    assert _font_label_from_name("宋体", options) == "宋体"
+    assert _font_label_from_name("自有字体", options) == "自定义：自有字体"
+    assert _font_name_from_label("黑体") == "黑体"
+    assert _font_name_from_label("自定义：自有字体") == "自有字体"
 
 
 def test_friendly_error_messages() -> None:
