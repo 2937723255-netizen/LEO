@@ -59,6 +59,55 @@ class VerticalAlignment(StrEnum):
 class TextRule(StrictModel):
     """Full-document text formatting rules."""
 
+    font_style: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="常规"))
+    complex_font: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="宋体"))
+    complex_font_style: RuleValue[StrictStr] = Field(
+        default_factory=lambda: RuleValue(value="常规")
+    )
+    complex_font_size_pt: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=12.0)
+    )
+    underline_style: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="无"))
+    underline_color: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="自动"))
+    italic: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    strikethrough: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    double_strikethrough: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    superscript: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    subscript: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    small_caps: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    all_caps: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(mode=RuleMode.KEEP, value=False)
+    )
+    character_scale_percent: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=100.0)
+    )
+    character_spacing_type: RuleValue[StrictStr] = Field(
+        default_factory=lambda: RuleValue(value="标准")
+    )
+    character_spacing_value_cm: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=0.0)
+    )
+    character_position: RuleValue[StrictStr] = Field(
+        default_factory=lambda: RuleValue(value="标准")
+    )
+    character_position_value_cm: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=0.0)
+    )
+    character_align_to_grid: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
     chinese_font: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="宋体"))
     english_font: RuleValue[StrictStr] = Field(
         default_factory=lambda: RuleValue(value="Times New Roman")
@@ -88,15 +137,61 @@ class ParagraphRule(StrictModel):
     alignment: RuleValue[Alignment] = Field(
         default_factory=lambda: RuleValue(mode=RuleMode.AUTO, value=Alignment.JUSTIFY)
     )
+    outline_level: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="正文"))
+    indent_before_chars: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=0.0)
+    )
+    indent_after_chars: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=0.0)
+    )
+    special_indent: RuleValue[StrictStr] = Field(
+        default_factory=lambda: RuleValue(value="首行缩进")
+    )
     first_line_indent_chars: RuleValue[StrictFloat] = Field(
         default_factory=lambda: RuleValue(value=2.0)
     )
+    adjust_right_indent_to_grid: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
+    space_before_lines: RuleValue[StrictFloat] = Field(
+        default_factory=lambda: RuleValue(value=0.0)
+    )
+    space_after_lines: RuleValue[StrictFloat] = Field(default_factory=lambda: RuleValue(value=0.0))
+    line_spacing_type: RuleValue[StrictStr] = Field(
+        default_factory=lambda: RuleValue(value="多倍行距")
+    )
     line_spacing: RuleValue[StrictFloat] = Field(default_factory=lambda: RuleValue(value=1.5))
+    paragraph_align_to_grid: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
     space_before_pt: RuleValue[StrictFloat] = Field(default_factory=lambda: RuleValue(value=0.0))
     space_after_pt: RuleValue[StrictFloat] = Field(default_factory=lambda: RuleValue(value=0.0))
     preserve_pagination_settings: RuleValue[StrictBool] = Field(
         default_factory=lambda: RuleValue(value=True)
     )
+    widow_control: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=True))
+    keep_with_next: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=False))
+    keep_together: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=False))
+    page_break_before: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=False))
+    chinese_line_break_control: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
+    allow_western_word_break: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=False)
+    )
+    allow_punctuation_overflow: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
+    allow_line_start_punctuation_compress: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=False)
+    )
+    auto_space_chinese_western: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
+    auto_space_chinese_number: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=True)
+    )
+    text_alignment: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="自动"))
 
 
 class HeadingNumberPattern(StrEnum):

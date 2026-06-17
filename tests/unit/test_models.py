@@ -14,6 +14,8 @@ def test_package_and_default_template_import() -> None:
     template = FormatTemplate()
 
     assert __version__ == "0.1.0"
+    assert template.text.character_scale_percent.value == 100.0
+    assert template.paragraph.widow_control.value is True
     assert template.table.skip_all_table_formatting.value is False
     assert template.name == "默认模板"
     assert template.table_tail.rows_to_check.value == 4

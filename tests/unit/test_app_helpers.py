@@ -123,7 +123,14 @@ def test_apply_common_format_updates_changes_only_supported_fields() -> None:
             "text.english_font": "Arial",
             "text.font_size_pt": 11.0,
             "text.bold": True,
+            "text.italic": True,
+            "text.complex_font": "Arial Unicode MS",
+            "text.character_scale_percent": 90.0,
+            "text.character_spacing_type": "加宽",
             "paragraph.alignment": Alignment.CENTER,
+            "paragraph.outline_level": "1级",
+            "paragraph.widow_control": False,
+            "paragraph.auto_space_chinese_number": False,
             "paragraph.first_line_indent_chars": 2.0,
             "paragraph.line_spacing": 1.5,
             "heading.enabled": True,
@@ -148,7 +155,14 @@ def test_apply_common_format_updates_changes_only_supported_fields() -> None:
     assert template.text.english_font.value == "Arial"
     assert template.text.font_size_pt.value == 11.0
     assert template.text.bold.value is True
+    assert template.text.italic.value is True
+    assert template.text.complex_font.value == "Arial Unicode MS"
+    assert template.text.character_scale_percent.value == 90.0
+    assert template.text.character_spacing_type.value == "加宽"
     assert template.paragraph.alignment.value is Alignment.CENTER
+    assert template.paragraph.outline_level.value == "1级"
+    assert template.paragraph.widow_control.value is False
+    assert template.paragraph.auto_space_chinese_number.value is False
     assert template.heading.font.value == "黑体"
     assert template.heading.font_size_pt.value == 15.0
     assert template.table.horizontal_alignment.value is Alignment.CENTER
