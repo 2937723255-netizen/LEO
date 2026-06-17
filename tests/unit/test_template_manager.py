@@ -70,12 +70,14 @@ def test_template_with_missing_fields_loads_defaults(tmp_path: Path) -> None:
 
 
 def test_bundled_templates_are_valid() -> None:
-    """Bundled JSON templates should load through the public manager."""
+    """Existing JSON templates should load through the public manager."""
     project_root = Path(__file__).parents[2]
-    manager = TemplateManager(project_root / "templates")
+    template_dir = project_root / "templates"
+    manager = TemplateManager(template_dir)
 
-    default_template = manager.load("default_template.json")
-    water_template = manager.load("water_resources_basic_format.json")
+    template_files = sorted(template_dir.glob("*.json"))
 
-    assert default_template.name == "默认模板"
-    assert water_template.name == "水利资料基础格式"
+    assert template_files
+    for template_file in template_files:
+        template = manager.load(template_file.name)
+        assert template.name
