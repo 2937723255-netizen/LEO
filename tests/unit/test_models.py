@@ -17,6 +17,8 @@ def test_package_and_default_template_import() -> None:
     assert template.text.character_scale_percent.value == 100.0
     assert template.paragraph.widow_control.value is True
     assert template.table.skip_all_table_formatting.value is False
+    assert template.protection.protect_selected_pages_enabled.value is False
+    assert template.protection.protected_page_ranges.value == ""
     assert template.name == "默认模板"
     assert template.table_tail.rows_to_check.value == 4
     assert template.protection.protect_header.value is True

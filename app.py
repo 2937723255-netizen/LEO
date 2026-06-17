@@ -131,6 +131,13 @@ _PARAGRAPH_BOOL_RULE_FIELDS = {
     "auto_space_chinese_western",
     "auto_space_chinese_number",
 }
+_PROTECTION_STRING_RULE_FIELDS = {
+    "protected_page_ranges",
+    "protected_pages_note",
+}
+_PROTECTION_BOOL_RULE_FIELDS = {
+    "protect_selected_pages_enabled",
+}
 
 
 @dataclass(frozen=True)
@@ -824,6 +831,40 @@ def _render_protection_editor(tab: Any, template: FormatTemplate) -> None:
         st.write(f"保护页眉：{protection.protect_header.value}")
         st.write(f"保护页脚：{protection.protect_footer.value}")
         st.write(f"保护图片：{protection.protect_images.value}")
+        st.divider()
+        st.markdown("**指定页面保护**")
+        selected_pages_enabled = st.checkbox(
+            "启用指定页面保护",
+            value=protection.protect_selected_pages_enabled.value,
+            help="第一版仅保存此规则，暂不按真实页码跳过处理。",
+        )
+        protected_page_ranges = st.text_input(
+            "保护页码/范围",
+            value=protection.protected_page_ranges.value,
+            placeholder="例如：1,3,5-7",
+            help="支持逗号分隔页码和范围。由于 Word/WPS 分页会随环境变化，第一版暂不实际跳过处理。",
+        )
+        protected_pages_note = st.text_area(
+            "保护说明",
+            value=protection.protected_pages_note.value,
+            height=80,
+            placeholder="例如：封面、目录或签章页暂不调整",
+        )
+        try:
+            parsed_pages = _parse_page_ranges(protected_page_ranges)
+            if protected_page_ranges.strip():
+                st.caption("已记录页面：" + "、".join(str(page) for page in parsed_pages))
+        except ValueError as exc:
+            st.error(str(exc))
+        st.warning("提示：该选项当前只保存到模板，不会按真实页码跳过 Word 处理。")
+        _apply_common_format_updates(
+            template,
+            {
+                "protection.protect_selected_pages_enabled": selected_pages_enabled,
+                "protection.protected_page_ranges": protected_page_ranges,
+                "protection.protected_pages_note": protected_pages_note,
+            },
+        )
 
 
 def _alignment_label(value: Alignment) -> str:
@@ -839,6 +880,39 @@ def _alignment_label(value: Alignment) -> str:
 def _option_index(options: list[str], current: object) -> int:
     current_text = str(current)
     return options.index(current_text) if current_text in options else 0
+
+
+def _parse_page_ranges(value: str) -> list[int]:
+    text = value.strip()
+    if not text:
+        return []
+    pages: set[int] = set()
+    for raw_part in text.split(","):
+        part = raw_part.strip()
+        if not part:
+            msg = "页码范围格式无效，请使用例如 1,3,5-7 的格式。"
+            raise ValueError(msg)
+        if "-" in part:
+            start_text, end_text = [item.strip() for item in part.split("-", maxsplit=1)]
+            if not start_text.isdecimal() or not end_text.isdecimal():
+                msg = "页码范围只能包含正整数。"
+                raise ValueError(msg)
+            start = int(start_text)
+            end = int(end_text)
+            if start < 1 or end < 1 or start > end:
+                msg = "页码范围必须从 1 开始，且起始页不能大于结束页。"
+                raise ValueError(msg)
+            pages.update(range(start, end + 1))
+        else:
+            if not part.isdecimal():
+                msg = "页码只能填写正整数。"
+                raise ValueError(msg)
+            page = int(part)
+            if page < 1:
+                msg = "页码必须从 1 开始。"
+                raise ValueError(msg)
+            pages.add(page)
+    return sorted(pages)
 
 
 def _font_size_label_from_pt(value: object) -> str:
@@ -950,7 +1024,11 @@ def _render_paragraph_preview(alignment: Alignment, line_spacing: object) -> Non
 
 
 def _set_dynamic_rule_value(target: Any, field: str, value: object) -> bool:
-    if field in _TEXT_STRING_RULE_FIELDS or field in _PARAGRAPH_STRING_RULE_FIELDS:
+    if (
+        field in _TEXT_STRING_RULE_FIELDS
+        or field in _PARAGRAPH_STRING_RULE_FIELDS
+        or field in _PROTECTION_STRING_RULE_FIELDS
+    ):
         setattr(target, field, RuleValue(mode=RuleMode.MODIFY, value=str(value)))
         return True
     if field in _TEXT_FLOAT_RULE_FIELDS or field in _PARAGRAPH_FLOAT_RULE_FIELDS:
@@ -960,7 +1038,11 @@ def _set_dynamic_rule_value(target: Any, field: str, value: object) -> bool:
             RuleValue(mode=RuleMode.MODIFY, value=float(cast(str | int | float, value))),
         )
         return True
-    if field in _TEXT_BOOL_RULE_FIELDS or field in _PARAGRAPH_BOOL_RULE_FIELDS:
+    if (
+        field in _TEXT_BOOL_RULE_FIELDS
+        or field in _PARAGRAPH_BOOL_RULE_FIELDS
+        or field in _PROTECTION_BOOL_RULE_FIELDS
+    ):
         setattr(target, field, RuleValue(mode=RuleMode.MODIFY, value=bool(value)))
         return True
     return False
@@ -983,6 +1065,12 @@ def _apply_common_format_updates(
         if field.startswith("paragraph.") and _set_dynamic_rule_value(
             template.paragraph,
             field.removeprefix("paragraph."),
+            value,
+        ):
+            continue
+        if field.startswith("protection.") and _set_dynamic_rule_value(
+            template.protection,
+            field.removeprefix("protection."),
             value,
         ):
             continue

@@ -342,6 +342,11 @@ class ProtectionRule(StrictModel):
     )
     protect_comments: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=True))
     protect_revisions: RuleValue[StrictBool] = Field(default_factory=lambda: RuleValue(value=True))
+    protect_selected_pages_enabled: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=False)
+    )
+    protected_page_ranges: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value=""))
+    protected_pages_note: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value=""))
 
 
 class FormatTemplate(StrictModel):
