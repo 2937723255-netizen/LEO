@@ -122,6 +122,7 @@ def test_apply_common_format_updates_changes_only_supported_fields() -> None:
             "text.chinese_font": "仿宋",
             "text.english_font": "Arial",
             "text.font_size_pt": 11.0,
+            "text.bold": True,
             "paragraph.alignment": Alignment.CENTER,
             "paragraph.first_line_indent_chars": 2.0,
             "paragraph.line_spacing": 1.5,
@@ -146,6 +147,7 @@ def test_apply_common_format_updates_changes_only_supported_fields() -> None:
     assert template.text.chinese_font.mode is RuleMode.MODIFY
     assert template.text.english_font.value == "Arial"
     assert template.text.font_size_pt.value == 11.0
+    assert template.text.bold.value is True
     assert template.paragraph.alignment.value is Alignment.CENTER
     assert template.heading.font.value == "黑体"
     assert template.heading.font_size_pt.value == 15.0

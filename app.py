@@ -8,6 +8,7 @@ import shutil
 import zipfile
 from dataclasses import dataclass
 from hashlib import sha256
+from html import escape
 from pathlib import Path
 from typing import Any, cast
 
@@ -219,21 +220,119 @@ def _render_template_panel() -> None:
 
 def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        chinese_font = st.text_input("中文字体", value=template.text.chinese_font.value)
-        english_font = st.text_input("数字字体", value=template.text.english_font.value)
-        font_size = st.number_input(
-            "字号",
-            min_value=5.0,
-            max_value=72.0,
-            value=float(template.text.font_size_pt.value),
-            step=0.5,
-        )
+        font_tab, spacing_tab = st.tabs(["字体", "字符间距"])
+        with font_tab:
+            st.markdown("**字体**")
+            col_font, col_style, col_size = st.columns([1.4, 0.7, 0.7])
+            with col_font:
+                chinese_font = st.text_input("中文字体", value=template.text.chinese_font.value)
+                english_font = st.text_input("西文字体", value=template.text.english_font.value)
+            with col_style:
+                st.selectbox(
+                    "字形",
+                    ["常规", "加粗", "倾斜", "加粗 倾斜"],
+                    index=1 if template.text.bold.value else 0,
+                    disabled=True,
+                    help="第一版仍使用下方加粗、倾斜选项分别保存。",
+                )
+            with col_size:
+                font_size = st.number_input(
+                    "字号",
+                    min_value=5.0,
+                    max_value=72.0,
+                    value=float(template.text.font_size_pt.value),
+                    step=0.5,
+                )
+
+            st.markdown("**复杂文种**")
+            complex_font, complex_style, complex_size = st.columns([1.4, 0.7, 0.7])
+            with complex_font:
+                st.text_input(
+                    "复杂文种字体",
+                    value=template.text.chinese_font.value,
+                    disabled=True,
+                    help="第一版暂不实际处理复杂文种字体。",
+                )
+            with complex_style:
+                st.selectbox(
+                    "复杂文种字形",
+                    ["常规", "加粗", "倾斜", "加粗 倾斜"],
+                    disabled=True,
+                )
+            with complex_size:
+                st.number_input(
+                    "复杂文种字号",
+                    min_value=5.0,
+                    max_value=72.0,
+                    value=float(template.text.font_size_pt.value),
+                    step=0.5,
+                    disabled=True,
+                )
+
+            st.markdown("**所有文字**")
+            color_col, underline_col, underline_color_col = st.columns(3)
+            with color_col:
+                st.text_input(
+                    "字体颜色",
+                    value=str(template.text.font_color.value),
+                    disabled=True,
+                    help="第一版可在 JSON 中保存颜色；界面快捷控件后续接入。",
+                )
+            with underline_col:
+                st.selectbox(
+                    "下划线线型",
+                    ["无", "单线"],
+                    index=1 if template.text.underline.value else 0,
+                    disabled=True,
+                )
+            with underline_color_col:
+                st.selectbox("下划线颜色", ["自动"], disabled=True)
+
+            st.markdown("**效果**")
+            effect_left, effect_right = st.columns(2)
+            with effect_left:
+                bold = st.checkbox("加粗", value=template.text.bold.value)
+                italic = st.checkbox(
+                    "倾斜",
+                    value=False,
+                    disabled=True,
+                    help="第一版暂未接入倾斜处理。",
+                )
+                st.checkbox("删除线", value=False, disabled=True)
+                st.checkbox("双删除线", value=False, disabled=True)
+            with effect_right:
+                st.checkbox("上标", value=False, disabled=True)
+                st.checkbox("下标", value=False, disabled=True)
+                st.checkbox("小型大写字母", value=False, disabled=True)
+                st.checkbox("全部大写字母", value=False, disabled=True)
+
+            _render_text_preview(chinese_font, font_size, bold, italic)
+
+        with spacing_tab:
+            st.markdown("**字符间距**")
+            scale_col, spacing_col, spacing_value_col = st.columns([1, 1, 1])
+            with scale_col:
+                st.selectbox("缩放", ["100%"], disabled=True)
+            with spacing_col:
+                st.selectbox("间距", ["标准", "紧缩", "加宽"], disabled=True)
+            with spacing_value_col:
+                st.number_input("值（厘米）", value=0.0, step=0.1, disabled=True)
+            position_col, position_value_col, grid_col = st.columns([1, 1, 1.4])
+            with position_col:
+                st.selectbox("位置", ["标准", "上升", "下降"], disabled=True)
+            with position_value_col:
+                st.number_input("位置值（厘米）", value=0.0, step=0.1, disabled=True)
+            with grid_col:
+                st.checkbox("如果定义了文档网格，则对齐网格", value=True, disabled=True)
+            _render_text_preview(template.text.chinese_font.value, template.text.font_size_pt.value)
+
         _apply_common_format_updates(
             template,
             {
                 "text.chinese_font": chinese_font,
                 "text.english_font": english_font,
                 "text.font_size_pt": font_size,
+                "text.bold": bold,
             },
         )
         st.caption("表单会更新当前模板；点击“保存模板”后写入 JSON 文件。")
@@ -241,30 +340,112 @@ def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
 
 def _render_paragraph_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
-        alignment_options = [value for value in Alignment if value is not Alignment.AUTO]
-        current_alignment = template.paragraph.alignment.value
-        alignment = st.selectbox(
-            "段落对齐",
-            alignment_options,
-            index=alignment_options.index(current_alignment)
-            if current_alignment in alignment_options
-            else 0,
-            format_func=lambda value: value.value,
-        )
-        first_line_indent = st.number_input(
-            "首行缩进字符数",
-            min_value=0.0,
-            max_value=8.0,
-            value=float(template.paragraph.first_line_indent_chars.value),
-            step=0.5,
-        )
-        line_spacing = st.number_input(
-            "行距",
-            min_value=0.5,
-            max_value=5.0,
-            value=float(template.paragraph.line_spacing.value),
-            step=0.1,
-        )
+        indent_tab, page_tab = st.tabs(["缩进和间距", "换行和分页"])
+        with indent_tab:
+            st.markdown("**常规**")
+            alignment_options = [value for value in Alignment if value is not Alignment.AUTO]
+            current_alignment = template.paragraph.alignment.value
+            general_left, general_right = st.columns(2)
+            with general_left:
+                alignment = st.selectbox(
+                    "对齐方式",
+                    alignment_options,
+                    index=alignment_options.index(current_alignment)
+                    if current_alignment in alignment_options
+                    else 0,
+                    format_func=_alignment_label,
+                )
+            with general_right:
+                st.selectbox(
+                    "大纲级别",
+                    ["正文", "1级", "2级", "3级", "4级", "5级", "6级", "7级", "8级", "9级"],
+                    disabled=True,
+                )
+
+            st.markdown("**缩进**")
+            indent_before_col, indent_after_col = st.columns(2)
+            with indent_before_col:
+                st.number_input("文本之前（字符）", value=0.0, step=0.5, disabled=True)
+            with indent_after_col:
+                st.number_input("文本之后（字符）", value=0.0, step=0.5, disabled=True)
+            special_col, first_line_col = st.columns(2)
+            with special_col:
+                st.selectbox("特殊格式", ["无", "首行缩进"], index=1)
+            with first_line_col:
+                first_line_indent = st.number_input(
+                    "度量值（字符）",
+                    min_value=0.0,
+                    max_value=8.0,
+                    value=float(template.paragraph.first_line_indent_chars.value),
+                    step=0.5,
+                )
+            st.checkbox("如果定义了文档网格，则自动调整右缩进", value=True, disabled=True)
+
+            st.markdown("**间距**")
+            before_col, after_col = st.columns(2)
+            with before_col:
+                st.number_input(
+                    "段前（行）",
+                    min_value=0.0,
+                    max_value=20.0,
+                    value=float(template.paragraph.space_before_pt.value),
+                    step=0.5,
+                    disabled=True,
+                )
+            with after_col:
+                st.number_input(
+                    "段后（行）",
+                    min_value=0.0,
+                    max_value=20.0,
+                    value=float(template.paragraph.space_after_pt.value),
+                    step=0.5,
+                    disabled=True,
+                )
+            line_type_col, line_value_col = st.columns(2)
+            with line_type_col:
+                st.selectbox("行距", ["单倍行距", "多倍行距", "固定值", "最小值"], index=1)
+            with line_value_col:
+                line_spacing = st.number_input(
+                    "设置值（倍）",
+                    min_value=0.5,
+                    max_value=5.0,
+                    value=float(template.paragraph.line_spacing.value),
+                    step=0.1,
+                )
+            st.checkbox("如果定义了文档网格，则与网格对齐", value=True, disabled=True)
+            _render_paragraph_preview(alignment, line_spacing)
+
+        with page_tab:
+            st.markdown("**分页**")
+            page_left, page_right = st.columns(2)
+            with page_left:
+                st.checkbox("孤行控制", value=True, disabled=True)
+                st.checkbox("段中不分页", value=False, disabled=True)
+            with page_right:
+                st.checkbox("与下段同页", value=False, disabled=True)
+                st.checkbox("段前分页", value=False, disabled=True)
+
+            st.markdown("**换行**")
+            line_left, line_right = st.columns(2)
+            with line_left:
+                st.checkbox("按中文习惯控制首尾字符", value=True, disabled=True)
+                st.checkbox("允许西文在单词中间换行", value=False, disabled=True)
+                st.checkbox("允许标点溢出边界", value=True, disabled=True)
+            with line_right:
+                st.selectbox("文本对齐方式", ["自动"], disabled=True)
+
+            st.markdown("**字符间距**")
+            char_left, char_right = st.columns(2)
+            with char_left:
+                st.checkbox("允许行首标点压缩", value=False, disabled=True)
+            with char_right:
+                st.checkbox("自动调整中文与西文的间距", value=True, disabled=True)
+                st.checkbox("自动调整中文与数字的间距", value=True, disabled=True)
+            _render_paragraph_preview(
+                template.paragraph.alignment.value,
+                template.paragraph.line_spacing.value,
+            )
+
         _apply_common_format_updates(
             template,
             {
@@ -393,6 +574,62 @@ def _render_protection_editor(tab: Any, template: FormatTemplate) -> None:
         st.write(f"保护图片：{protection.protect_images.value}")
 
 
+def _alignment_label(value: Alignment) -> str:
+    labels = {
+        Alignment.LEFT: "左对齐",
+        Alignment.RIGHT: "右对齐",
+        Alignment.CENTER: "居中对齐",
+        Alignment.JUSTIFY: "两端对齐",
+    }
+    return labels.get(value, value.value)
+
+
+def _render_text_preview(
+    font_name: object,
+    font_size: object,
+    bold: bool = False,
+    italic: bool = False,
+) -> None:
+    weight = "700" if bold else "400"
+    style = "italic" if italic else "normal"
+    safe_font = escape(str(font_name), quote=True)
+    size = float(cast(str | int | float, font_size))
+    st.markdown(
+        f"""
+        <div style="margin-top: .75rem; font-weight: 600;">预览</div>
+        <div style="border: 1px solid #d7ded9; border-radius: 6px; padding: 14px 20px;
+                    min-height: 56px; background: #ffffff; display: flex;
+                    align-items: center; justify-content: center;">
+            <span style="font-family: '{safe_font}', serif; font-size: {size}pt;
+                         font-weight: {weight}; font-style: {style};">1</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _render_paragraph_preview(alignment: Alignment, line_spacing: object) -> None:
+    spacing = float(cast(str | int | float, line_spacing))
+    align_css = {
+        Alignment.LEFT: "left",
+        Alignment.RIGHT: "right",
+        Alignment.CENTER: "center",
+        Alignment.JUSTIFY: "justify",
+    }.get(alignment, "left")
+    st.markdown(
+        f"""
+        <div style="margin-top: .75rem; font-weight: 600;">预览</div>
+        <div style="border: 1px solid #d7ded9; border-radius: 6px; padding: 12px 18px;
+                    min-height: 72px; background: #ffffff; font-size: 12px;
+                    line-height: {spacing}; text-align: {align_css};">
+            前一段落前一段落前一段落前一段落前一段落前一段落<br>
+            1&nbsp;&nbsp;编辑目的
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def _apply_common_format_updates(
     template: FormatTemplate,
     updates: dict[str, object],
@@ -410,6 +647,8 @@ def _apply_common_format_updates(
                 mode=RuleMode.MODIFY,
                 value=float(cast(str | int | float, value)),
             )
+        elif field == "text.bold":
+            template.text.bold = RuleValue(mode=RuleMode.MODIFY, value=bool(value))
         elif field == "paragraph.alignment":
             template.paragraph.alignment = RuleValue(
                 mode=RuleMode.MODIFY,
