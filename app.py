@@ -38,6 +38,24 @@ DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "output"
 DEFAULT_REPORTS_DIR = PROJECT_ROOT / "reports"
 MAX_UPLOAD_FILE_SIZE = 200 * 1024 * 1024
 MAX_UPLOAD_TOTAL_SIZE = 500 * 1024 * 1024
+_FONT_SIZE_OPTIONS: dict[str, float] = {
+    "初号": 42.0,
+    "小初": 36.0,
+    "一号": 26.0,
+    "小一": 24.0,
+    "二号": 22.0,
+    "小二": 18.0,
+    "三号": 16.0,
+    "小三": 15.0,
+    "四号": 14.0,
+    "小四": 12.0,
+    "五号": 10.5,
+    "小五": 9.0,
+    "六号": 7.5,
+    "小六": 6.5,
+    "七号": 5.5,
+    "八号": 5.0,
+}
 _TEXT_STRING_RULE_FIELDS = {
     "font_style",
     "complex_font",
@@ -289,12 +307,10 @@ def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
                     help="保存到模板；实际处理仍以加粗、倾斜独立选项为准。",
                 )
             with col_size:
-                font_size = st.number_input(
+                font_size = _render_font_size_selectbox(
                     "字号",
-                    min_value=5.0,
-                    max_value=72.0,
-                    value=float(template.text.font_size_pt.value),
-                    step=0.5,
+                    template.text.font_size_pt.value,
+                    key="text_font_size",
                 )
 
             st.markdown("**复杂文种**")
@@ -315,12 +331,10 @@ def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
                     ),
                 )
             with complex_size_col:
-                complex_font_size = st.number_input(
+                complex_font_size = _render_font_size_selectbox(
                     "复杂文种字号",
-                    min_value=5.0,
-                    max_value=72.0,
-                    value=float(template.text.complex_font_size_pt.value),
-                    step=0.5,
+                    template.text.complex_font_size_pt.value,
+                    key="text_complex_font_size",
                 )
 
             st.markdown("**所有文字**")
@@ -656,12 +670,10 @@ def _render_heading_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
         enabled = st.checkbox("启用标题处理", value=template.heading.enabled.value)
         font = st.text_input("标题字体", value=template.heading.font.value)
-        font_size = st.number_input(
+        font_size = _render_font_size_selectbox(
             "标题字号",
-            min_value=5.0,
-            max_value=72.0,
-            value=float(template.heading.font_size_pt.value),
-            step=0.5,
+            template.heading.font_size_pt.value,
+            key="heading_font_size",
         )
         bold = st.checkbox("标题加粗", value=template.heading.bold.value)
         alignment_options = [value for value in Alignment if value is not Alignment.AUTO]
@@ -693,12 +705,10 @@ def _render_table_rule_editor(tab: Any, template: FormatTemplate) -> None:
             value=template.table.skip_all_table_formatting.value,
         )
         font = st.text_input("表格字体", value=template.table.font.value)
-        font_size = st.number_input(
+        font_size = _render_font_size_selectbox(
             "表格字号",
-            min_value=5.0,
-            max_value=72.0,
-            value=float(template.table.font_size_pt.value),
-            step=0.5,
+            template.table.font_size_pt.value,
+            key="table_font_size",
         )
         horizontal_options = [value for value in Alignment if value is not Alignment.AUTO]
         current_horizontal = template.table.horizontal_alignment.value
@@ -783,6 +793,37 @@ def _alignment_label(value: Alignment) -> str:
 def _option_index(options: list[str], current: object) -> int:
     current_text = str(current)
     return options.index(current_text) if current_text in options else 0
+
+
+def _font_size_label_from_pt(value: object) -> str:
+    size = float(cast(str | int | float, value))
+    for label, points in _FONT_SIZE_OPTIONS.items():
+        if abs(points - size) < 0.01:
+            return label
+    return f"自定义 {size:g} pt"
+
+
+def _font_size_pt_from_label(label: str) -> float:
+    if label in _FONT_SIZE_OPTIONS:
+        return _FONT_SIZE_OPTIONS[label]
+    if label.startswith("自定义 ") and label.endswith(" pt"):
+        return float(label.removeprefix("自定义 ").removesuffix(" pt"))
+    msg = f"unknown font size label: {label}"
+    raise ValueError(msg)
+
+
+def _render_font_size_selectbox(label: str, value: object, *, key: str) -> float:
+    selected_label = _font_size_label_from_pt(value)
+    options = list(_FONT_SIZE_OPTIONS)
+    if selected_label not in options:
+        options.append(selected_label)
+    selected = st.selectbox(
+        label,
+        options,
+        index=options.index(selected_label),
+        key=key,
+    )
+    return _font_size_pt_from_label(selected)
 
 
 def _render_text_preview(
