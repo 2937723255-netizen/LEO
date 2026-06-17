@@ -154,6 +154,10 @@ class HeadingRule(StrictModel):
 class TableRule(StrictModel):
     """Table text, alignment, cleanup, and structure-preservation rules."""
 
+    skip_all_table_formatting: RuleValue[StrictBool] = Field(
+        default_factory=lambda: RuleValue(value=False)
+    )
+
     font: RuleValue[StrictStr] = Field(default_factory=lambda: RuleValue(value="宋体"))
     font_size_pt: RuleValue[StrictFloat] = Field(default_factory=lambda: RuleValue(value=10.5))
     horizontal_alignment: RuleValue[Alignment] = Field(

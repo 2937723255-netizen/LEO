@@ -10,6 +10,7 @@ import pytest
 from app import (
     PROJECT_ROOT,
     _apply_common_format_updates,
+    _dedupe_paths,
     _friendly_error,
     _human_file_size,
     _resolve_user_folder,
@@ -59,12 +60,39 @@ def test_save_uploaded_files_uses_unique_names(
             return self._data
 
     monkeypatch.setattr("app.UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr("app._assert_project_child", lambda path: path.resolve(strict=False))
 
     saved = _save_uploaded_files([Upload("same.docx", b"one"), Upload("same.docx", b"two")])
 
     assert [path.name for path in saved] == ["same.docx", "same(1).docx"]
     assert saved[0].read_bytes() == b"one"
     assert saved[1].read_bytes() == b"two"
+
+
+def test_save_uploaded_files_reuses_same_uploaded_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Upload:
+        name = "same.docx"
+        size = 3
+
+        def getbuffer(self) -> bytes:
+            return b"one"
+
+    monkeypatch.setattr("app.UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr("app._assert_project_child", lambda path: path.resolve(strict=False))
+
+    first = _save_uploaded_files([Upload()])
+    second = _save_uploaded_files([Upload()])
+
+    assert first == second
+    assert [path.name for path in tmp_path.glob("*.docx")] == ["same.docx"]
+
+
+def test_dedupe_paths_uses_resolved_case_insensitive_key(tmp_path: Path) -> None:
+    path = tmp_path / "file.docx"
+
+    assert _dedupe_paths([path, tmp_path / "." / "file.docx"]) == [path]
 
 
 def test_save_uploaded_files_rejects_oversized_file(
@@ -103,6 +131,7 @@ def test_apply_common_format_updates_changes_only_supported_fields() -> None:
             "heading.bold": True,
             "heading.alignment": Alignment.CENTER,
             "table.font": "宋体",
+            "table.skip_all_table_formatting": True,
             "table.font_size_pt": 10.5,
             "table.horizontal_alignment": Alignment.CENTER,
             "table.vertical_alignment": VerticalAlignment.CENTER,
@@ -122,6 +151,7 @@ def test_apply_common_format_updates_changes_only_supported_fields() -> None:
     assert template.heading.font_size_pt.value == 15.0
     assert template.table.horizontal_alignment.value is Alignment.CENTER
     assert template.table.vertical_alignment.value is VerticalAlignment.CENTER
+    assert template.table.skip_all_table_formatting.value is True
     assert template.table_tail.skip_keywords.value == ["签字", "日期"]
     assert template.protection.protect_images == protect_images_before
 

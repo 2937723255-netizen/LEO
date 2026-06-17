@@ -82,6 +82,30 @@ def test_formats_plain_table_text_alignment_and_vertical_alignment() -> None:
         assert cell._tc.tcPr.vAlign.val == WD_CELL_VERTICAL_ALIGNMENT.CENTER
 
 
+def test_skip_all_table_formatting_leaves_tables_unchanged() -> None:
+    document = Document()
+    table = document.add_table(rows=1, cols=1)
+    cell = table.cell(0, 0)
+    cell.text = ""
+    cell.add_paragraph("")
+    cell.add_paragraph("内容")
+    before = TableStructureSnapshot.from_document(document)
+    template = _template(tail_enabled=True)
+    template.table.skip_all_table_formatting = RuleValue(value=True)
+
+    report = format_document_tables(document, template)
+
+    assert TableStructureSnapshot.from_document(document) == before
+    assert report.formatted_tables == 0
+    assert report.formatted_cells == 0
+    assert report.cleaned_paragraphs == 0
+    assert report.skipped_tables == [
+        "table 0 skipped because all table formatting is disabled"
+    ]
+    assert cell.paragraphs[0].alignment is None
+    assert cell.paragraphs[-1].runs[0].font.size is None
+
+
 def test_cleans_leading_trailing_and_repeated_blank_paragraphs_but_keeps_content() -> None:
     document = Document()
     table = document.add_table(rows=1, cols=3)

@@ -7,6 +7,7 @@ import logging
 import shutil
 import zipfile
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,7 +15,6 @@ import streamlit as st
 from pydantic import ValidationError
 
 from document_formatter.batch_processor import process_batch
-from document_formatter.file_manager import unique_path
 from document_formatter.models import (
     Alignment,
     FormatTemplate,
@@ -220,7 +220,7 @@ def _render_template_panel() -> None:
 def _render_text_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
         chinese_font = st.text_input("中文字体", value=template.text.chinese_font.value)
-        english_font = st.text_input("英文字体", value=template.text.english_font.value)
+        english_font = st.text_input("数字字体", value=template.text.english_font.value)
         font_size = st.number_input(
             "字号",
             min_value=5.0,
@@ -311,6 +311,10 @@ def _render_heading_rule_editor(tab: Any, template: FormatTemplate) -> None:
 
 def _render_table_rule_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
+        skip_all_table_formatting = st.checkbox(
+            "正文中所有表格格式不调整",
+            value=template.table.skip_all_table_formatting.value,
+        )
         font = st.text_input("表格字体", value=template.table.font.value)
         font_size = st.number_input(
             "表格字号",
@@ -344,6 +348,7 @@ def _render_table_rule_editor(tab: Any, template: FormatTemplate) -> None:
         _apply_common_format_updates(
             template,
             {
+                "table.skip_all_table_formatting": skip_all_table_formatting,
                 "table.font": font,
                 "table.font_size_pt": font_size,
                 "table.horizontal_alignment": horizontal_alignment,
@@ -438,6 +443,11 @@ def _apply_common_format_updates(
             )
         elif field == "table.font":
             template.table.font = RuleValue(mode=RuleMode.MODIFY, value=str(value))
+        elif field == "table.skip_all_table_formatting":
+            template.table.skip_all_table_formatting = RuleValue(
+                mode=RuleMode.MODIFY,
+                value=bool(value),
+            )
         elif field == "table.font_size_pt":
             template.table.font_size_pt = RuleValue(
                 mode=RuleMode.MODIFY,
@@ -505,7 +515,8 @@ def _render_scan_results() -> None:
         st.info("扫描后将在这里显示风险提示和预计修改内容。")
         return
     for name, result in scan_results.items():
-        with st.expander(name, expanded=False):
+        display_name = result.get("display_name", name)
+        with st.expander(display_name, expanded=False):
             if result["status"] == "failed":
                 st.error(result["message"])
                 continue
@@ -569,6 +580,23 @@ def _render_report_downloads(report: BatchSummaryReport) -> None:
                 st.download_button(label, data=file, file_name=path.name)
 
 
+def _upload_target_for(filename: str, data: bytes) -> Path:
+    safe_name = Path(filename).name
+    base = (UPLOAD_DIR / safe_name).resolve(strict=False)
+    _assert_project_child(base)
+    stem = base.stem
+    suffix = base.suffix
+    digest = sha256(data).hexdigest()
+    index = 0
+    while True:
+        candidate = base if index == 0 else base.with_name(f"{stem}({index}){suffix}")
+        if not candidate.exists():
+            return candidate
+        if sha256(candidate.read_bytes()).hexdigest() == digest:
+            return candidate
+        index += 1
+
+
 def _save_uploaded_files(uploaded_files: list[Any]) -> list[Path]:
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
@@ -579,17 +607,34 @@ def _save_uploaded_files(uploaded_files: list[Any]) -> list[Path]:
         if size > MAX_UPLOAD_FILE_SIZE or total_size > MAX_UPLOAD_TOTAL_SIZE:
             msg = "uploaded files exceed the local safety size limit"
             raise ValueError(msg)
-        target = unique_path(UPLOAD_DIR / Path(uploaded.name).name)
-        target.write_bytes(uploaded.getbuffer())
+        data = bytes(uploaded.getbuffer())
+        target = _upload_target_for(Path(uploaded.name).name, data)
+        if not target.exists():
+            target.write_bytes(data)
         saved.append(target)
     return saved
 
 
-def _merge_selected_files(paths: list[Path]) -> None:
-    existing = {str(Path(value)) for value in st.session_state["selected_files"]}
+def _path_key(path: Path) -> str:
+    return str(path.resolve(strict=False)).casefold()
+
+
+def _dedupe_paths(paths: list[Path]) -> list[Path]:
+    unique_paths: list[Path] = []
+    seen: set[str] = set()
     for path in paths:
-        if str(path) not in existing:
-            st.session_state["selected_files"].append(str(path))
+        key = _path_key(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_paths.append(path)
+    return unique_paths
+
+
+def _merge_selected_files(paths: list[Path]) -> None:
+    existing_paths = [Path(value) for value in st.session_state["selected_files"]]
+    merged = _dedupe_paths([*existing_paths, *paths])
+    st.session_state["selected_files"] = [str(path) for path in merged]
 
 
 def _add_files_from_folder(folder_text: str) -> None:
@@ -607,6 +652,7 @@ def _add_files_from_folder(folder_text: str) -> None:
 
 
 def _scan_selected_files(paths: list[Path]) -> None:
+    paths = _dedupe_paths(paths)
     if not paths:
         st.error("请先选择文档。")
         return
@@ -615,16 +661,29 @@ def _scan_selected_files(paths: list[Path]) -> None:
         try:
             scan_result = scan_document(path)
             if isinstance(scan_result, DocumentScanFailure):
-                results[path.name] = {"status": "failed", "message": scan_result.error.message}
+                results[_path_key(path)] = {
+                    "status": "failed",
+                    "display_name": path.name,
+                    "message": scan_result.error.message,
+                }
             else:
-                results[path.name] = {"status": "success", **scan_result.model_dump(mode="json")}
+                results[_path_key(path)] = {
+                    "status": "success",
+                    "display_name": path.name,
+                    **scan_result.model_dump(mode="json"),
+                }
         except Exception as exc:
             logging.exception("scan failed")
-            results[path.name] = {"status": "failed", "message": _friendly_error(str(exc))}
+            results[_path_key(path)] = {
+                "status": "failed",
+                "display_name": path.name,
+                "message": _friendly_error(str(exc)),
+            }
     st.session_state["scan_results"] = results
 
 
 def _run_batch(paths: list[Path], template: FormatTemplate) -> None:
+    paths = _dedupe_paths(paths)
     if not paths:
         st.error("请先选择文档。")
         return
@@ -659,8 +718,9 @@ def _run_batch(paths: list[Path], template: FormatTemplate) -> None:
 
 def _selected_ui_files() -> list[UiFile]:
     files: list[UiFile] = []
-    for value in st.session_state["selected_files"]:
-        path = Path(value)
+    selected_paths = _dedupe_paths([Path(value) for value in st.session_state["selected_files"]])
+    st.session_state["selected_files"] = [str(path) for path in selected_paths]
+    for path in selected_paths:
         status = "待处理" if path.exists() else "不存在"
         size = path.stat().st_size if path.exists() else 0
         files.append(UiFile(path=path, name=path.name, size=size, status=status))

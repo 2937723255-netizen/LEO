@@ -103,6 +103,16 @@ def format_document_tables(
 ) -> TableFormatReport:
     """Format document tables and verify protected table structure is unchanged."""
     report = TableFormatReport(before_snapshot=TableStructureSnapshot.from_document(document))
+    if (
+        template.table.skip_all_table_formatting.mode is RuleMode.MODIFY
+        and template.table.skip_all_table_formatting.value
+    ):
+        report.skipped_tables.extend(
+            f"table {index} skipped because all table formatting is disabled"
+            for index, _table in enumerate(document.tables)
+        )
+        report.after_snapshot = TableStructureSnapshot.from_document(document)
+        return report
     skip_indexes = skip_table_indexes or set()
     for index, table in enumerate(document.tables):
         if index in skip_indexes:
