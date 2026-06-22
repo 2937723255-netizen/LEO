@@ -12,6 +12,21 @@ __pycache__/
 # Virtual environment
 .venv/
 
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Frontend package and build artifacts (kept out if used later)
+node_modules/
+dist/
+build/
+.next/
+.vite/
+npm-debug.log
+yarn-debug.log
+pnpm-debug.log
+
 # Local app outputs
 input/*
 output/*
@@ -21,6 +36,9 @@ reports/*
 !output/.gitkeep
 !backup/.gitkeep
 !reports/.gitkeep
+
+# Local Word samples may contain personal or project material.
+tests/fixtures/real_samples/
 
 # OS and editor
 .DS_Store
