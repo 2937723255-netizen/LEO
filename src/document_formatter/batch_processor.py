@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -58,22 +59,26 @@ def process_batch(
     )
     batch.batch_id = _safe_batch_id(batch.batch_id)
     temp_dir = _temp_dir_for_batch(output_dir, batch.batch_id)
+    _acquire_batch_lock(temp_dir)
 
-    for source_path in paths:
-        report = _process_one_file(source_path, template, backup_dir, output_dir, temp_dir)
-        batch.files.append(report)
-        if report.status == "success":
-            batch.success_count += 1
-        elif report.status == "skipped":
-            batch.skipped_count += 1
-        else:
-            batch.failure_count += 1
-        if progress_callback is not None:
-            progress_callback(report)
-
-    batch.finish_time = datetime.now()
-    _cleanup_temp_dir(temp_dir, output_dir)
-    return write_batch_reports(batch, reports_dir)
+    try:
+        for source_path in paths:
+            report = _process_one_file(source_path, template, backup_dir, output_dir, temp_dir)
+            batch.files.append(report)
+            if report.status == "success":
+                batch.success_count += 1
+            elif report.status == "skipped":
+                batch.skipped_count += 1
+            else:
+                batch.failure_count += 1
+            _write_batch_state(temp_dir, batch)
+            if progress_callback is not None:
+                progress_callback(report)
+        batch.finish_time = datetime.now()
+        return write_batch_reports(batch, reports_dir)
+    finally:
+        _release_batch_lock(temp_dir)
+        _cleanup_temp_dir(temp_dir, output_dir)
 
 
 def retry_failed_files(
@@ -126,6 +131,13 @@ def _process_one_file(
             raise DocumentFormatterError(scan_result.error.message)
         report.risk_warnings = scan_result.risk_warnings
         report.scan_summary = scan_result.model_dump(mode="json")
+        if scan_result.high_risk_for_processing:
+            report.status = "skipped"
+            report.failure_reason = (
+                "high-risk document is scan-only in the first version: "
+                + ", ".join(scan_result.complex_object_types)
+            )
+            return _finish(report)
 
         backup_path = create_backup(source, backup_dir)
         report.backup_path = str(backup_path)
@@ -221,3 +233,27 @@ def _cleanup_temp_dir(temp_dir: Path, output_dir: Path) -> None:
         raise DocumentFormatterError(msg) from exc
     if resolved_temp.exists():
         shutil.rmtree(resolved_temp)
+
+
+def _acquire_batch_lock(temp_dir: Path) -> None:
+    """Create an exclusive lock in the controlled batch workspace."""
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = temp_dir / ".batch.lock"
+    try:
+        with lock_path.open("x", encoding="utf-8") as file:
+            file.write(str(os.getpid()))
+    except FileExistsError as exc:
+        msg = "batch workspace is already locked"
+        raise DocumentFormatterError(msg) from exc
+
+
+def _release_batch_lock(temp_dir: Path) -> None:
+    (temp_dir / ".batch.lock").unlink(missing_ok=True)
+
+
+def _write_batch_state(temp_dir: Path, batch: BatchSummaryReport) -> None:
+    """Persist recoverable progress only inside the controlled workspace."""
+    (temp_dir / "state.json").write_text(
+        json.dumps(batch.model_dump(mode="json"), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )

@@ -59,6 +59,8 @@ class DocumentScanResult(BaseModel):
     contains_table_of_contents: bool = False
     contains_text_boxes: bool = False
     has_abnormal_structure: bool = False
+    complex_object_types: list[str] = Field(default_factory=list)
+    high_risk_for_processing: bool = False
     modifiable_text_count_estimate: int = 0
     modifiable_table_cell_count_estimate: int = 0
     special_area_skip_estimate: int = 0
@@ -108,6 +110,7 @@ def _scan_document_or_raise(path: Path) -> DocumentScanResult:
     ]
     special_area_count = _estimate_special_areas(document.tables)
     risk_warnings = _build_risk_warnings(ooxml, special_area_count)
+    complex_types = _complex_object_types(ooxml)
 
     return DocumentScanResult(
         file_name=source.name,
@@ -135,6 +138,8 @@ def _scan_document_or_raise(path: Path) -> DocumentScanResult:
         contains_table_of_contents=ooxml.contains_table_of_contents,
         contains_text_boxes=ooxml.contains_text_boxes,
         has_abnormal_structure=ooxml.has_abnormal_structure,
+        complex_object_types=complex_types,
+        high_risk_for_processing=bool(complex_types),
         modifiable_text_count_estimate=sum(
             len(paragraph.text) for paragraph in non_empty_paragraphs
         ),
@@ -166,6 +171,8 @@ class _OoxmlInspection(BaseModel):
     contains_table_of_contents: bool = False
     contains_text_boxes: bool = False
     has_abnormal_structure: bool = False
+    contains_embedded_objects: bool = False
+    contains_macros: bool = False
 
 
 def _inspect_ooxml(path: Path) -> _OoxmlInspection:
@@ -201,6 +208,8 @@ def _inspect_ooxml(path: Path) -> _OoxmlInspection:
         contains_table_of_contents=_contains_table_of_contents(xml_roots),
         contains_text_boxes=_contains_text_boxes(xml_roots),
         has_abnormal_structure=document_xml.tag == "missing",
+        contains_embedded_objects=any(name.startswith("word/embeddings/") for name in names),
+        contains_macros=any(name.endswith("vbaProject.bin") for name in names),
     )
 
 
@@ -306,3 +315,23 @@ def _build_risk_warnings(ooxml: _OoxmlInspection, special_area_count: int) -> li
     if ooxml.has_abnormal_structure:
         warnings.append("检测到异常 OOXML 结构。")
     return warnings
+
+
+def _complex_object_types(ooxml: _OoxmlInspection) -> list[str]:
+    """Return objects that the first version must scan but not rewrite."""
+    types: list[str] = []
+    if ooxml.contains_comments:
+        types.append("comments")
+    if ooxml.contains_revisions:
+        types.append("revisions")
+    if ooxml.contains_table_of_contents:
+        types.append("table_of_contents")
+    if ooxml.contains_text_boxes:
+        types.append("text_boxes")
+    if ooxml.contains_embedded_objects:
+        types.append("embedded_objects")
+    if ooxml.contains_macros:
+        types.append("macros")
+    if ooxml.has_abnormal_structure:
+        types.append("abnormal_ooxml")
+    return types

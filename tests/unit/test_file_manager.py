@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,18 @@ def test_validate_rejects_damaged_docx(tmp_path: Path) -> None:
     source.write_bytes(b"not a zip")
 
     with pytest.raises(FileValidationError, match="zip structure"):
+        validate_docx_file(source)
+
+
+def test_validate_rejects_docx_with_unsafe_package_member(tmp_path: Path) -> None:
+    source = tmp_path / "unsafe.docx"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("_rels/.rels", "<Relationships/>")
+        archive.writestr("word/document.xml", "<document/>")
+        archive.writestr("../escape.xml", "unsafe")
+
+    with pytest.raises(FileValidationError, match="unsafe"):
         validate_docx_file(source)
 
 

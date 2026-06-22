@@ -17,6 +17,10 @@ from document_formatter.exceptions import BackupError, FileValidationError, Outp
 
 DOCX_SUFFIX = ".docx"
 DEFAULT_OUTPUT_SUFFIX = "_已调整"
+MAX_DOCX_COMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_DOCX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
+MAX_DOCX_MEMBERS = 10_000
+MAX_DOCX_COMPRESSION_RATIO = 100
 _OLE_COMPOUND_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _SAFE_FILENAME_PATTERN = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
@@ -211,12 +215,45 @@ def _validate_zip_structure(path: Path) -> None:
             msg = "file appears to be an encrypted Office document and cannot be processed"
             raise FileValidationError(msg)
         with zipfile.ZipFile(path) as archive:
+            if path.stat().st_size > MAX_DOCX_COMPRESSED_BYTES:
+                msg = "docx package exceeds the local upload size limit"
+                raise FileValidationError(msg)
+            members = archive.infolist()
+            if len(members) > MAX_DOCX_MEMBERS:
+                msg = "docx package contains too many parts"
+                raise FileValidationError(msg)
+            total_size = 0
+            names: set[str] = set()
+            for member in members:
+                unsafe_name = member.filename.startswith(("/", "\\")) or ".." in Path(
+                    member.filename
+                ).parts
+                if member.filename in names or unsafe_name:
+                    msg = "docx package contains an unsafe or duplicate part name"
+                    raise FileValidationError(msg)
+                names.add(member.filename)
+                total_size += member.file_size
+                if total_size > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    msg = "docx package expands beyond the local safety limit"
+                    raise FileValidationError(msg)
+                if (
+                    member.compress_size
+                    and member.file_size / member.compress_size > MAX_DOCX_COMPRESSION_RATIO
+                ):
+                    msg = "docx package has an unsafe compression ratio"
+                    raise FileValidationError(msg)
             broken_member = archive.testzip()
             if broken_member is not None:
                 msg = f"docx zip structure is damaged at member: {broken_member}"
                 raise FileValidationError(msg)
             if "[Content_Types].xml" not in archive.namelist():
                 msg = "docx package is missing [Content_Types].xml"
+                raise FileValidationError(msg)
+            if (
+                "word/document.xml" not in archive.namelist()
+                or "_rels/.rels" not in archive.namelist()
+            ):
+                msg = "docx package is missing required OOXML structure"
                 raise FileValidationError(msg)
     except zipfile.BadZipFile as exc:
         msg = "docx zip structure is damaged or unsupported"

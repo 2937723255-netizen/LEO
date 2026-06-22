@@ -10,6 +10,7 @@ from docx import Document
 
 from document_formatter.batch_processor import process_batch, retry_failed_files
 from document_formatter.models import FormatTemplate
+from document_formatter.scanner import DocumentScanResult
 
 
 def _dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -77,6 +78,26 @@ def test_batch_all_failed(tmp_path: Path) -> None:
 
     assert report.success_count == 0
     assert report.failure_count == 2
+
+
+def test_high_risk_document_is_scan_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    backup_dir, output_dir, reports_dir = _dirs(tmp_path)
+    source = _docx(tmp_path / "commented.docx")
+    scan = DocumentScanResult(
+        file_name=source.name,
+        file_size=source.stat().st_size,
+        high_risk_for_processing=True,
+        complex_object_types=["comments"],
+    )
+    monkeypatch.setattr("document_formatter.batch_processor.scan_document", lambda _path: scan)
+
+    report = process_batch([source], FormatTemplate(), backup_dir, output_dir, reports_dir)
+
+    assert report.skipped_count == 1
+    assert report.files[0].status == "skipped"
+    assert "scan-only" in report.files[0].failure_reason
+    assert not backup_dir.exists() or not list(backup_dir.glob("*.docx"))
+    assert not output_dir.exists() or not list(output_dir.glob("*.docx"))
 
 
 def test_batch_duplicate_output_names_are_numbered(tmp_path: Path) -> None:
