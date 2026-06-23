@@ -239,3 +239,12 @@ def test_zip_outputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert zip_path is not None
     assert zip_path.exists()
+
+
+def test_ui_status_and_boolean_labels_are_chinese() -> None:
+    from app import _zh_bool, _zh_status
+
+    assert _zh_status("success") == "成功"
+    assert _zh_status("failed") == "失败"
+    assert _zh_bool(True) == "是"
+    assert _zh_bool(False) == "否"

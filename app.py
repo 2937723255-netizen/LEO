@@ -138,6 +138,7 @@ _PROTECTION_STRING_RULE_FIELDS = {
 _PROTECTION_BOOL_RULE_FIELDS = {
     "protect_selected_pages_enabled",
 }
+_STATUS_LABELS = {"pending": "待处理", "success": "成功", "failed": "失败", "skipped": "已跳过"}
 
 
 @dataclass(frozen=True)
@@ -826,11 +827,11 @@ def _render_table_tail_editor(tab: Any, template: FormatTemplate) -> None:
 def _render_protection_editor(tab: Any, template: FormatTemplate) -> None:
     with tab:
         protection = template.protection
-        st.write(f"保护页面方向：{protection.protect_page_orientation.value}")
-        st.write(f"保护页边距：{protection.protect_margins.value}")
-        st.write(f"保护页眉：{protection.protect_header.value}")
-        st.write(f"保护页脚：{protection.protect_footer.value}")
-        st.write(f"保护图片：{protection.protect_images.value}")
+        st.write(f"保护页面方向：{_zh_bool(protection.protect_page_orientation.value)}")
+        st.write(f"保护页边距：{_zh_bool(protection.protect_margins.value)}")
+        st.write(f"保护页眉：{_zh_bool(protection.protect_header.value)}")
+        st.write(f"保护页脚：{_zh_bool(protection.protect_footer.value)}")
+        st.write(f"保护图片：{_zh_bool(protection.protect_images.value)}")
         st.divider()
         st.markdown("**指定页面保护**")
         selected_pages_enabled = st.checkbox(
@@ -1218,7 +1219,7 @@ def _render_batch_result() -> None:
 
     st.write("处理结果")
     for item in report.files:
-        with st.expander(f"{item.original_file_name} - {item.status}"):
+        with st.expander(f"{item.original_file_name} - {_zh_status(item.status)}"):
             st.write(f"输出文件：{item.output_file_name or '无'}")
             st.write(f"完整性检查：{'通过' if item.integrity_passed else '未通过或未执行'}")
             if item.failure_reason:
@@ -1528,7 +1529,21 @@ def _friendly_error(message: str) -> str:
         return "文件不是有效的 DOCX，或文档结构已损坏。"
     if "does not exist" in message:
         return "文件不存在，请重新选择。"
+    if "path traversal" in message.lower() or "outside" in message.lower():
+        return "文件路径不安全，必须位于项目受控目录内。"
+    if "high-risk" in message.lower() or "scan-only" in message.lower():
+        return "检测到复杂对象，为保护文档，当前仅允许扫描。"
     return message or "处理失败，请查看日志。"
+
+
+def _zh_status(value: str) -> str:
+    """Return a Chinese processing-status label for the UI."""
+    return _STATUS_LABELS.get(value, "未知状态")
+
+
+def _zh_bool(value: bool) -> str:
+    """Avoid showing Python boolean literals in the UI."""
+    return "是" if value else "否"
 
 
 if __name__ == "__main__":

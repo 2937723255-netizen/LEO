@@ -127,7 +127,7 @@ def _write_markdown(report: BatchSummaryReport, markdown_path: Path) -> None:
     ]
     for item in report.files:
         lines.append(
-            f"| {item.original_file_name} | {item.status} | "
+            f"| {item.original_file_name} | {_zh_status(item.status)} | "
             f"{_display_path(item.output_path)} | {item.failure_reason} |"
         )
     markdown_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -147,3 +147,9 @@ def _display_path(value: str) -> str:
     if project_root and value.startswith(project_root):
         return "<项目目录>" + value[len(project_root) :]
     return Path(value).name if value else value
+
+
+def _zh_status(value: str) -> str:
+    return {"pending": "待处理", "success": "成功", "failed": "失败", "skipped": "已跳过"}.get(
+        value, "未知状态"
+    )
