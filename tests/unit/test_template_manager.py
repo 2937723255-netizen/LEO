@@ -81,3 +81,14 @@ def test_bundled_templates_are_valid() -> None:
     for template_file in template_files:
         template = manager.load(template_file.name)
         assert template.name
+
+
+def test_delete_keeps_a_version_backup(tmp_path: Path) -> None:
+    manager = TemplateManager(tmp_path)
+    saved = manager.save(FormatTemplate(name="delete-me"))
+
+    backup = manager.delete(saved.name)
+
+    assert backup.exists()
+    assert backup.parent.name == ".history"
+    assert not saved.exists()

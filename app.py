@@ -1458,10 +1458,8 @@ def _delete_selected_template(selected: str | None) -> None:
         st.error("没有可删除的模板。")
         return
     try:
-        path = TEMPLATE_DIR / selected
-        if path.exists():
-            path.unlink()
-        st.success("模板已删除")
+        TemplateManager(TEMPLATE_DIR).delete(selected)
+        st.success("模板已删除，已保留版本备份")
     except Exception as exc:
         logging.exception("template delete failed")
         st.error(_friendly_error(str(exc)))

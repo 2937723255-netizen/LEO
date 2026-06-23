@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -46,6 +47,23 @@ class TemplateManager:
         except ValidationError as exc:
             msg = f"template file failed validation: {filename}"
             raise TemplateError(msg) from exc
+
+    def delete(self, filename: str) -> Path:
+        """Back up a template before deleting it from the trusted directory."""
+        file_path = self._safe_child_path(filename)
+        if not file_path.exists():
+            msg = f"template file does not exist: {filename}"
+            raise TemplateError(msg)
+        history_dir = self.template_dir / ".history"
+        history_dir.mkdir(exist_ok=True)
+        backup = history_dir / f"{file_path.stem}.deleted.json"
+        index = 1
+        while backup.exists():
+            backup = history_dir / f"{file_path.stem}.deleted({index}).json"
+            index += 1
+        shutil.copy2(file_path, backup)
+        file_path.unlink()
+        return backup
 
     def _path_for_template_name(self, template_name: str) -> Path:
         template = FormatTemplate(name=template_name)

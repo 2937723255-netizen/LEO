@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -39,6 +40,7 @@ class SingleFileReport(BaseModel):
     backup_path: str = ""
     output_path: str = ""
     scan_summary: dict[str, object] = Field(default_factory=dict)
+    skip_details: list[str] = Field(default_factory=list)
 
 
 class BatchSummaryReport(BaseModel):
@@ -107,7 +109,7 @@ def _write_csv(report: BatchSummaryReport, csv_path: Path) -> None:
         writer.writeheader()
         for item in report.files:
             row = item.model_dump(mode="json")
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+            writer.writerow({field: _safe_csv_value(row.get(field, "")) for field in fieldnames})
 
 
 def _write_markdown(report: BatchSummaryReport, markdown_path: Path) -> None:
@@ -126,6 +128,22 @@ def _write_markdown(report: BatchSummaryReport, markdown_path: Path) -> None:
     for item in report.files:
         lines.append(
             f"| {item.original_file_name} | {item.status} | "
-            f"{item.output_path} | {item.failure_reason} |"
+            f"{_display_path(item.output_path)} | {item.failure_reason} |"
         )
     markdown_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _safe_csv_value(value: object) -> object:
+    """Prevent spreadsheet applications from treating report text as formulas."""
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    if isinstance(value, str) and ("\\" in value or "/" in value):
+        return _display_path(value)
+    return value
+
+
+def _display_path(value: str) -> str:
+    project_root = os.environ.get("DOCUMENT_FORMATTER_PROJECT_ROOT", "")
+    if project_root and value.startswith(project_root):
+        return "<项目目录>" + value[len(project_root) :]
+    return Path(value).name if value else value
